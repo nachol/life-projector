@@ -12,9 +12,11 @@ services:
     container_name: life-projector
     restart: unless-stopped
     ports:
-      # LP_BIND=127.0.0.1 keeps the app off the LAN, so the tunnel is the only way in.
-      - "${LP_BIND:-0.0.0.0}:8080:8080"   # HTTP  (controller + displays)
-      - "${LP_BIND:-0.0.0.0}:8443:8443"   # HTTPS (self-signed: microphone, wake-lock, second screen APIs)
+      # Host ports are only for direct LAN access; the tunnel reaches the app over Docker's
+      # network and needs none (see docker-compose.tunnel-only.yml).
+      # LP_BIND=127.0.0.1 keeps the app off the LAN; LP_HTTP_PORT / LP_HTTPS_PORT change the host side.
+      - "${LP_BIND:-0.0.0.0}:${LP_HTTP_PORT:-8080}:8080"    # HTTP  (controller + displays)
+      - "${LP_BIND:-0.0.0.0}:${LP_HTTPS_PORT:-8443}:8443"   # HTTPS (self-signed: microphone, wake-lock, second screen APIs)
     volumes:
       - lp-data:/data   # scenes, display calibration, uploaded media, TLS cert, display-key secret
     environment:

@@ -92,6 +92,15 @@ cp .env.example .env
 docker compose --profile tunnel up -d --build
 ```
 
+**Puertos del host:** con el túnel **no hace falta publicar ninguno**. `cloudflared` llega a la app por la red interna de Docker (`http://life-projector:8080`). Lo recomendado es no publicar puertos: nada puede saltarse Cloudflare Access y no chocas con otras apps de la máquina. Agrega al `.env`:
+
+```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.tunnel-only.yml
+COMPOSE_PROFILES=tunnel
+```
+
+Desde ahí basta con `docker compose up -d --build`. Si de todos modos quieres acceso directo por la LAN y el 8080 u 8443 ya están ocupados, cambia el puerto del host con `LP_HTTP_PORT` y `LP_HTTPS_PORT`.
+
 Con `CF_ACCESS_TEAM_DOMAIN` y `CF_ACCESS_AUD` definidos, la app **rechaza** cualquier petición que no traiga un token válido de Access (salvo pantallas con llave). Así, si un día publicas el hostname sin la aplicación de Access, la app falla cerrada en vez de quedar pública. Además rechaza cambios y conexiones que vengan de otro sitio web (cabecera `Origin` ajena), para que nadie aproveche tu sesión desde otra página.
 
 > Consecuencia: abrir el controlador directo por la LAN (`http://192.168…:8080`) deja de funcionar. Todo pasa por `https://lp.tudominio.com`.
