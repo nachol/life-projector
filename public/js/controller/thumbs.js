@@ -1,9 +1,10 @@
 // Generates small preview images for every effect / particle system using one
 // offscreen WebGL renderer, then caches them in localStorage.
 import { Renderer } from '../engine/renderer.js';
+import { EFFECT_GLSL, usesFeedback } from '../engine/effects-glsl.js';
 import { EFFECTS, PARTICLES, defaultState, defaultEffectParams, defaultParticles } from '../core/catalog.js';
 
-const KEY = 'lp.thumbs.v4';
+const KEY = 'lp.thumbs.v5';
 let cache = {};
 try { cache = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { cache = {}; }
 const listeners = new Set();
@@ -44,7 +45,8 @@ export function generateThumbs() {
     s.particles = { ...defaultParticles(particles), count: Math.min(defaultParticles(particles).count, 12000) };
     if (particles === 'bokeh') s.particles.count = 40;
     r.setState(st);
-    const frames = particles === 'none' ? 2 : 40;
+    // Particles and feedback effects build up their image over many frames.
+    const frames = particles !== 'none' || usesFeedback(EFFECT_GLSL[effect]) ? 40 : 2;
     for (let i = 0; i < frames; i++) r.render(1 / 15);
     cache[key] = canvas.toDataURL('image/jpeg', 0.82);
     try { localStorage.setItem(KEY, JSON.stringify(cache)); } catch {}
