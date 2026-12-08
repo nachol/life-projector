@@ -128,7 +128,9 @@ class MainActivity : AppCompatActivity() {
     private fun normalize(raw: String): String {
         var u = raw.trim().trimEnd('/')
         if (!u.startsWith("http://") && !u.startsWith("https://")) u = "http://$u"
-        if (Regex("^https?://[^/:]+$").matches(u)) u += ":8080"
+        // Only a bare LAN address gets the default port; an https:// address (Cloudflare Tunnel)
+        // or a full pairing link (…/screen/display?key=…) is used as typed.
+        if (Regex("^http://[^/:?]+$").matches(u)) u += ":8080"
         return u
     }
 

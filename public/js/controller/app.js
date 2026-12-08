@@ -1,5 +1,5 @@
 import { Renderer } from '../engine/renderer.js';
-import { Connection, api } from '../core/net.js';
+import { Connection, api, sessionState, reloadForLogin } from '../core/net.js';
 import { normalizeState, defaultState, localized } from '../core/catalog.js';
 import { t, lang, setLang, applyI18n } from '../core/i18n.js';
 import { AudioAnalyser } from '../core/audio.js';
@@ -85,6 +85,11 @@ requestAnimationFrame(loop);
 
 // ---------------------------------------------------------------- connection
 const conn = new Connection(() => ({ role: 'controller' }));
+// Behind Cloudflare Access: if the connection keeps failing because the login expired, reload
+// so Access shows its login page. A server that is merely down is left to reconnect.
+conn.addEventListener('failing', async () => {
+  if (await sessionState() === 'expired') reloadForLogin();
+});
 conn.addEventListener('auth-required', () => {
   const tok = prompt(t('token_prompt'));
   if (tok) localStorage.setItem('lp.token', tok);
@@ -320,7 +325,40 @@ addEventListener('keydown', (e) => {
 
 // ---------------------------------------------------------------- displays dialog
 const dialog = $('displays-dialog');
-$('display-pill').addEventListener('click', () => { renderDisplays(); dialog.showModal(); });
+$('display-pill').addEventListener('click', () => { renderDisplays(); dialog.showModal(); preparePairing(); });
+
+// ---------- pairing links (Cloudflare Access mode) ----------
+// Screens can't log in to Cloudflare Access (TV WebViews block Google sign-in; a cast tab has no
+// session), so they open /screen/display with a display key minted here. The key is fetched
+// before any button is pressed: window.open and Cast must run inside the click itself.
+const accessOn = () => !!app.info?.access?.enabled;
+async function preparePairing() {
+  $('pairing').hidden = !accessOn();
+  if (!accessOn()) return;
+  const email = app.info.access.email;
+  $('session-line').replaceChildren(
+    email ? `${t('signed_in_as')} ${email} · ` : '',
+    h('a', { href: '/cdn-cgi/access/logout', style: { color: 'var(--accent)' } }, t('logout')),
+  );
+  if (!app.displayKey) {
+    try { app.displayKey = (await api('/api/display-keys', { method: 'POST' })).key; } catch (e) { toast(`${t('error')}: ${e.message}`); return; }
+  }
+  const link = displayUrl(`tv-${Math.random().toString(36).slice(2, 7)}`);
+  $('pair-url').textContent = link;
+  $('pair-qr').src = `/api/qr?text=${encodeURIComponent(link)}`;
+}
+$('btn-copy-pair').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('pair-url').textContent); toast(t('copied')); } catch { toast($('pair-url').textContent, 6000); }
+});
+$('btn-revoke').addEventListener('click', async () => {
+  if (!confirm(t('revoke_confirm'))) return;
+  try {
+    await api('/api/display-keys/revoke', { method: 'POST' });
+    app.displayKey = null;
+    toast(t('saved'));
+    preparePairing();
+  } catch (e) { toast(`${t('error')}: ${e.message}`, 4000); }
+});
 
 function renderDisplays() {
   const list = $('displays-list');
@@ -347,15 +385,20 @@ function renderDisplays() {
     ));
   }
   const url = `${location.origin}/display`;
-  $('displays-help').textContent = t('no_displays_help', { url });
+  $('displays-help').textContent = accessOn() ? t('no_displays_help_access') : t('no_displays_help', { url });
   $('share-url').textContent = location.origin + '/';
   $('share-qr').src = `/api/qr?text=${encodeURIComponent(location.origin + '/')}`;
 }
 
 function displayUrl(id, name) {
-  const u = new URL('/display', location.origin);
+  // In Cloudflare Access mode screens use the /screen path plus a display key.
+  const u = new URL(accessOn() ? '/screen/display' : '/display', location.origin);
   u.searchParams.set('id', id);
   if (name) u.searchParams.set('name', name);
+  if (accessOn()) {
+    if (!app.displayKey) toast(t('preparing_link'));
+    else u.searchParams.set('key', app.displayKey);
+  }
   return u.toString();
 }
 

@@ -1,0 +1,20 @@
+# Standalone Cloudflare Tunnel for this machine: one tunnel, many apps.
+#
+# Every app you publish (Life Projector and any other) is a "published application route" in
+# the Cloudflare dashboard: a hostname -> a local service. With host networking the services
+# are addressed by their host port, e.g.
+#   lp.example.com      -> http://localhost:8080   (Life Projector)
+#   photos.example.com  -> http://localhost:2283   (another app)
+# Each hostname gets its own Cloudflare Access application and policy.
+#
+#   cp .env.example .env   # put TUNNEL_TOKEN in it
+#   docker compose up -d
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: cloudflared
+    restart: unless-stopped
+    network_mode: host   # Linux; on Docker Desktop use http://host.docker.internal:PORT as route targets
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN in .env}

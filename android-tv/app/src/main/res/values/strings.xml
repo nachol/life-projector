@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Life Projector</string>
     <string name="tagline">Proyección y ambientes · Projection &amp; ambience</string>
-    <string name="server_url">Servidor / Server (http://IP:8080)</string>
+    <string name="server_url">Servidor (http://IP:8080) o enlace para TV (https://…/screen/display?key=…) / Server or TV link</string>
     <string name="display_name">Nombre de esta pantalla / Display name</string>
     <string name="autostart">Iniciar al encender / Start on boot</string>
     <string name="connect">Conectar / Connect</string>

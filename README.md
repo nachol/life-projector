@@ -63,6 +63,13 @@ docker compose up -d
 docker compose -f docker-compose.yml -f docker-compose.host.yml up -d
 ```
 
+**HTTPS válido y login con Google (Cloudflare Tunnel + Access):** publica tu instancia local en `https://lp.tudominio.com` sin abrir puertos. Así funcionan el botón Cast, el micrófono y la segunda pantalla. Las TVs y los Chromecast se emparejan con un enlace (*Pantallas → Enlace para TV*). Guía paso a paso: [docs/cloudflare-tunnel.md](docs/cloudflare-tunnel.md).
+
+```bash
+cp .env.example .env    # TUNNEL_TOKEN, CF_ACCESS_TEAM_DOMAIN, CF_ACCESS_AUD
+docker compose --profile tunnel up -d --build
+```
+
 **Sin Docker** (Node 20+):
 
 ```bash
@@ -99,8 +106,12 @@ npm start
 | `MDNS` | `true` | Anunciar `_lifeprojector._tcp` en la red |
 | `SERVER_NAME` | `Life Projector` | Nombre visible |
 | `TLS_KEY` / `TLS_CERT` | — | Rutas a tu propio certificado |
+| `CF_ACCESS_TEAM_DOMAIN` / `CF_ACCESS_AUD` | — | Exige un login válido de Cloudflare Access en cada petición (ver la guía) |
+| `LP_DISPLAY_KEY_DAYS` | `365` | Vigencia de los enlaces para TV |
+| `TUNNEL_TOKEN` | — | Token del túnel de Cloudflare (perfil `tunnel` del compose) |
+| `LP_BIND` | `0.0.0.0` | `127.0.0.1` deja la app accesible solo por el túnel |
 
-> 🔐 **Seguridad**: está pensado para redes locales de confianza. Sin `ACCESS_TOKEN`, cualquiera en tu red puede controlar las pantallas. No lo expongas a Internet sin un proxy con autenticación.
+> 🔐 **Seguridad**: está pensado para redes locales de confianza. Sin `ACCESS_TOKEN`, cualquiera en tu red puede controlar las pantallas. Para exponerlo a internet usa [Cloudflare Tunnel + Access](docs/cloudflare-tunnel.md); no lo publiques sin autenticación.
 
 ### 🧩 Arquitectura
 
@@ -153,6 +164,8 @@ docker compose up -d
 - Microphone / second-screen APIs need HTTPS: `https://YOUR-PC-IP:8443` (self-signed certificate).
 - Linux with mDNS discovery: `docker compose -f docker-compose.yml -f docker-compose.host.yml up -d`.
 - Without Docker (Node 20+): `npm install && npm start`.
+
+Publish it with valid HTTPS and Google sign-in through Cloudflare Tunnel + Access (screens pair with a view-only link): see [docs/cloudflare-tunnel.md](docs/cloudflare-tunnel.md).
 
 Ways to cast: any browser on `/display`; the Android TV APK; **Cast** button in Chrome (Presentation API → Chromecast / Google TV); **Second screen** button for an HDMI-connected projector (Window Management API).
 

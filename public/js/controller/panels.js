@@ -196,9 +196,17 @@ function mediaControls(app, sf, set) {
   file.addEventListener('change', async () => {
     const f = file.files[0];
     if (!f) return;
+    // Check before sending: behind Cloudflare the limit is 100 MB, and a rejected upload
+    // otherwise comes back as an HTML error page after the whole file was sent.
+    const maxMB = app.info?.maxUploadMB;
+    if (maxMB && f.size > maxMB * 1048576) {
+      status.textContent = t('file_too_large', { mb: maxMB });
+      file.value = '';
+      return;
+    }
     status.textContent = '⏳ 0%';
     try {
-      const res = await uploadWithProgress(f, (p) => { status.textContent = `⏳ ${Math.round(p * 100)}%`; });
+      const res = await uploadWithProgress(f, (p) => { status.textContent = `⏳ ${Math.round(p * 100)}%`; }, maxMB);
       status.textContent = '';
       await app.refreshMedia();
       set((s) => { s.media = { ...s.media, url: res.url, type: res.type }; });
@@ -339,7 +347,7 @@ function photoStyleControls(sf, set) {
   return out;
 }
 
-function uploadWithProgress(file, onProgress) {
+function uploadWithProgress(file, onProgress, maxMB) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/media');
@@ -347,7 +355,11 @@ function uploadWithProgress(file, onProgress) {
     const token = localStorage.getItem('lp.token');
     if (token) xhr.setRequestHeader('x-access-token', token);
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
-    xhr.onload = () => (xhr.status < 300 ? resolve(JSON.parse(xhr.responseText)) : reject(new Error(xhr.responseText || xhr.status)));
+    xhr.onload = () => {
+      if (xhr.status < 300) return resolve(JSON.parse(xhr.responseText));
+      if (xhr.status === 413) return reject(new Error(t('file_too_large', { mb: maxMB || 100 })));
+      reject(new Error(String(xhr.status)));
+    };
     xhr.onerror = () => reject(new Error('network'));
     xhr.send(file);
   });

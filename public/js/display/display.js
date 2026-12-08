@@ -1,10 +1,12 @@
 import { Renderer } from '../engine/renderer.js';
-import { Connection } from '../core/net.js';
+import { Connection, sessionState } from '../core/net.js';
+import { BASE } from '../core/base.js';
 import { defaultState, normalizeState } from '../core/catalog.js';
 import { squareToQuad, apply as applyH } from '../core/homography.js';
 import { AudioAnalyser } from '../core/audio.js';
 
 const $ = (id) => document.getElementById(id);
+let pairingNeeded = false; // set when this screen has no valid display key
 const params = new URLSearchParams(location.search);
 
 function guessName() {
@@ -51,9 +53,10 @@ renderer.setState(state);
 const controllerUrl = `${location.origin}/`;
 $('info-name').textContent = displayName;
 $('info-url').textContent = controllerUrl;
-$('qr').src = `/api/qr?text=${encodeURIComponent(controllerUrl + '?display=' + displayId)}`;
+$('qr').src = `${BASE}/api/qr?text=${encodeURIComponent(controllerUrl + '?display=' + displayId)}`;
 let infoTimer = null;
 function showInfo(ms = 0) {
+  if (pairingNeeded) return;
   $('info').classList.remove('hidden');
   clearTimeout(infoTimer);
   if (ms) infoTimer = setTimeout(() => $('info').classList.add('hidden'), ms);
@@ -63,6 +66,44 @@ function toggleInfo() {
   else $('info').classList.add('hidden');
 }
 showInfo(10000);
+
+// ---------- pairing (Cloudflare Access mode) ----------
+// A screen opened from a pairing link (/screen/display?key=…) trades the key for a cookie, so
+// photos and the WebSocket work without a Cloudflare login, which a TV or a cast tab can't do.
+const keyParam = params.get('key');
+if (keyParam) {
+  try { localStorage.setItem('lp.displayKey', keyParam); } catch {}
+  // Don't leave the key visible in the address bar.
+  params.delete('key');
+  history.replaceState(null, '', `${location.pathname}${params.toString() ? `?${params}` : ''}`);
+}
+const storedKey = () => { try { return keyParam || localStorage.getItem('lp.displayKey'); } catch { return keyParam; } };
+async function pair() {
+  const key = storedKey();
+  if (!key) return false;
+  try {
+    const res = await fetch(`${BASE}/api/display-session`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+function showPairingNeeded() {
+  pairingNeeded = true;
+  $('info').classList.add('hidden');
+  const el = $('error');
+  el.style.display = 'grid';
+  el.style.background = 'rgba(0,0,0,.92)';
+  el.innerHTML = '';
+  const box = document.createElement('div');
+  box.innerHTML = '<div style="font-size:1.3em;margin-bottom:.6em">🔒 Esta pantalla necesita un enlace de emparejamiento</div>'
+    + '<div style="opacity:.75">En tu celular: <b>Pantallas → Enlace para TV</b>, y abre ese enlace aquí.</div>'
+    + '<div style="opacity:.5;margin-top:1.2em">This screen needs a pairing link: on your phone open <b>Displays → Link for TV</b> and open it here.</div>';
+  el.append(box);
+}
+if (storedKey()) await pair();
 
 // ---------- connection ----------
 const conn = new Connection(() => ({
@@ -74,6 +115,13 @@ const conn = new Connection(() => ({
 conn.addEventListener('status', (e) => {
   $('status').textContent = e.detail.connected ? '' : 'Reconectando… / Reconnecting…';
   if (!e.detail.connected) showInfo();
+  else { pairingNeeded = false; $('error').style.display = 'none'; }
+});
+// Keeps failing: if the server says we're not allowed (cookie expired, keys revoked), re-pair
+// with the stored key; if that's refused too, say so on screen instead of spinning silently.
+conn.addEventListener('failing', async () => {
+  if (await sessionState() !== 'unauthorized') return;
+  if (!(await pair())) showPairingNeeded();
 });
 
 conn.on('welcome', (m) => {

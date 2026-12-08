@@ -1,6 +1,10 @@
 # Life Projector — run with:  docker compose up -d
 # Then open http://<your-computer-ip>:8080 on your phone (controller)
 # and http://<your-computer-ip>:8080/display on the projector / TV.
+#
+# Publish it with valid HTTPS and Google sign-in through Cloudflare Tunnel + Access
+# (docs/cloudflare-tunnel.md):   docker compose --profile tunnel up -d
+# Settings are read from a .env file next to this one (copy .env.example).
 services:
   life-projector:
     build: .
@@ -8,16 +12,37 @@ services:
     container_name: life-projector
     restart: unless-stopped
     ports:
-      - "8080:8080"   # HTTP  (controller + displays)
-      - "8443:8443"   # HTTPS (self-signed: microphone, wake-lock, second screen APIs)
+      # LP_BIND=127.0.0.1 keeps the app off the LAN, so the tunnel is the only way in.
+      - "${LP_BIND:-0.0.0.0}:8080:8080"   # HTTP  (controller + displays)
+      - "${LP_BIND:-0.0.0.0}:8443:8443"   # HTTPS (self-signed: microphone, wake-lock, second screen APIs)
     volumes:
-      - lp-data:/data   # scenes, display calibration, uploaded media, TLS cert
+      - lp-data:/data   # scenes, display calibration, uploaded media, TLS cert, display-key secret
     environment:
-      SERVER_NAME: "Life Projector"
-      # ACCESS_TOKEN: "change-me"   # optional: require a token for controllers & displays
-      # MAX_UPLOAD_MB: "1024"
-      # PUBLIC_URL: "http://192.168.1.50:8080"
+      SERVER_NAME: ${SERVER_NAME:-Life Projector}
+      ACCESS_TOKEN: ${ACCESS_TOKEN:-}          # optional shared token (LAN mode)
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-1024}    # behind Cloudflare use 100 (its free-plan limit)
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      # Cloudflare Access: set both to require a valid Access login on every request
+      # (screens use display keys under /screen). Ends plain LAN access to the app.
+      CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
+      CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
       MDNS: "false"     # mDNS needs host networking, see docker-compose.host.yml
+
+  # Cloudflare Tunnel connector. Only starts with --profile tunnel.
+  # If you publish several apps from this machine, prefer the standalone tunnel in
+  # deploy/cloudflared/ so `docker compose down` here doesn't take the others offline.
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: life-projector-tunnel
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}   # from the Cloudflare dashboard; keep it in .env, never in git
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # reach other apps on this machine by host port
+    depends_on:
+      - life-projector
 
 volumes:
   lp-data:
