@@ -8,7 +8,7 @@
   <title>Life Projector</title>
   <link rel="icon" href="/img/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/img/icon-192.png">
-  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
   <link rel="stylesheet" href="/css/app.css">
 </head>
 <body>
@@ -82,6 +82,16 @@
     </div>
     <p class="muted small" id="displays-help"></p>
     <div class="qr-share"><img id="share-qr" alt=""><code id="share-url"></code></div>
+    <div id="pairing" hidden>
+      <h3 data-i18n="tv_link"></h3>
+      <p class="muted small" data-i18n="tv_link_help"></p>
+      <div class="qr-share"><img id="pair-qr" alt=""><code id="pair-url"></code></div>
+      <div class="row">
+        <button type="button" class="btn small" id="btn-copy-pair" data-i18n="copy_link"></button>
+        <button type="button" class="btn small danger" id="btn-revoke" data-i18n="revoke_links"></button>
+      </div>
+      <p class="muted small" id="session-line"></p>
+    </div>
   </dialog>
 
   <div id="toast" class="toast" role="status"></div>

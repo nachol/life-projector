@@ -7,3 +7,5 @@ android-tv/build/
 android-tv/app/build/
 android-tv/local.properties
 android-tv/*.keystore
+.env
+deploy/cloudflared/.env

@@ -25,7 +25,7 @@ export class Hub {
     wss.on('connection', (ws, req) => {
       ws.isAlive = true;
       ws.role = null;
-      ws.ip = req.socket.remoteAddress;
+      ws.ip = req.headers['cf-connecting-ip'] || req.socket.remoteAddress; // real client behind Cloudflare
       ws.on('pong', () => { ws.isAlive = true; });
       ws.on('message', (buf, isBinary) => {
         if (isBinary || buf.length > MAX_MSG) return;
@@ -99,7 +99,15 @@ export class Hub {
         return;
       }
       if (msg.role === 'display') return this.helloDisplay(ws, msg);
-      if (msg.role === 'controller') return this.helloController(ws);
+      if (msg.role === 'controller') {
+        // A screen's display key never grants control.
+        if (ws.authRole === 'display') {
+          this.send(ws, { t: 'error', code: 'auth', message: 'Display keys cannot control displays' });
+          ws.close(4003, 'display key');
+          return;
+        }
+        return this.helloController(ws);
+      }
       return;
     }
     if (!ws.role) return;
@@ -253,6 +261,11 @@ export class Hub {
       const sceneDef = this.findScene(pl.sceneIds[index]);
       if (sceneDef) this.applySceneTo(id, sceneDef, pl.mode || 'content');
     }
+  }
+
+  /** Close every display connection (after revoking display keys they can't reconnect). */
+  disconnectDisplays() {
+    for (const set of this.displays.values()) for (const ws of set) { try { ws.close(4001, 'revoked'); } catch {} }
   }
 
   drop(ws) {

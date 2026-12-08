@@ -98,6 +98,21 @@ Old states and scenes without these fields are completed by `normalizeMedia()`.
   put. The renderer keeps only those two photos loaded, each with its own cached stylise target; the next one is
   decoded and stylised early in the slot. Files that fail to load (for example, deleted) are skipped.
 
+## Access control (Cloudflare Access mode)
+
+With `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD` set, `server/index.js` resolves a role for every
+request and WebSocket upgrade (upgrades bypass Express, so they are checked separately):
+
+| Role | How | May |
+|---|---|---|
+| `user` | valid Cloudflare Access JWT (`Cf-Access-Jwt-Assertion` header or `CF_Authorization` cookie), checked against the team's signing keys (`server/access.js`) | everything |
+| `display` | `lp_display` cookie holding a display key (`server/displaykeys.js`, HMAC-signed, revocable by rotating the secret) | public app code, `/media`, `/api/qr`, WebSocket **as a display only** |
+| `none` | anything else | public app code, `/api/health`, `/api/info` (minimal), exchanging a display key |
+
+`/screen/…` is served exactly like `/…`: it exists only so Cloudflare Access can bypass one path for
+screens. Permissions come from the role, never from the path. Without those variables every caller is
+`user` (LAN mode, unchanged). See [cloudflare-tunnel.md](cloudflare-tunnel.md).
+
 ## Protocol (WebSocket `/ws`, JSON)
 
 | From | Message | Meaning |

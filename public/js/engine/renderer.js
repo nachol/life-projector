@@ -10,6 +10,7 @@ import { Program, Target, FULLSCREEN_VS, createFullscreenTriangle, hexToRgb } fr
 import { effectFragmentSource, MEDIA_FS, ART_FS, EFFECT_GLSL, customFragmentSource, parseShaderErrors, hashString } from './effects-glsl.js';
 import { ParticleSystem } from './particles.js';
 import { squareToQuad, invert3, toGL } from '../core/homography.js';
+import { withBase } from '../core/base.js';
 import { PARTICLE_MODE_INDEX, normalizeState, FRAME_STYLE_INDEX, ART_STYLE_INDEX, gallerySchedule, kenBurns } from '../core/catalog.js';
 
 const COMPOSE_FS = `#version 300 es
@@ -338,7 +339,7 @@ export class Renderer {
       v.crossOrigin = 'anonymous';
       v.muted = true; v.loop = true; v.playsInline = true; v.autoplay = true;
       v.setAttribute('playsinline', '');
-      v.src = url;
+      v.src = withBase(url);
       v.addEventListener('loadeddata', () => { media.ready = true; media.w = v.videoWidth; media.h = v.videoHeight; });
       v.addEventListener('error', fail);
       v.play().catch(() => {});
@@ -385,7 +386,7 @@ export class Renderer {
     };
     const max = Math.min(this.maxTex, 4096);
     try {
-      const res = await fetch(media.url);
+      const res = await fetch(withBase(media.url));
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const blob = await res.blob();
       let bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' });
@@ -413,7 +414,7 @@ export class Renderer {
         upload(src, w, h);
       };
       img.onerror = () => { console.warn('[media] could not load', media.url); onFail(); };
-      img.src = media.url;
+      img.src = withBase(media.url);
       media.el = img;
     }
   }

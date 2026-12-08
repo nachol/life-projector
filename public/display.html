@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#000000">
   <title>Life Projector · Display</title>
-  <link rel="icon" href="/img/icon.svg" type="image/svg+xml">
-  <link rel="manifest" href="/manifest.webmanifest">
+  <!-- Relative paths: this page is also served under /screen/ (see docs/cloudflare-tunnel.md). -->
+  <link rel="icon" href="img/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
   <style>
     html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: #fff; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
     body.hide-cursor, body.hide-cursor * { cursor: none !important; }
@@ -43,6 +44,6 @@
   <div id="fps"></div>
   <div id="status"></div>
   <div id="error"></div>
-  <script type="module" src="/js/display/display.js"></script>
+  <script type="module" src="js/display/display.js"></script>
 </body>
 </html>

@@ -1,0 +1,12 @@
+# Tunnel-only: publish no ports on the host. cloudflared reaches the app over Docker's network
+# (http://life-projector:8080), so nothing on this machine or the LAN can bypass Cloudflare Access,
+# and no host port can clash with other apps.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.tunnel-only.yml --profile tunnel up -d
+# or put in .env:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.tunnel-only.yml
+#   COMPOSE_PROFILES=tunnel
+# and just run `docker compose up -d`.
+services:
+  life-projector:
+    ports: !reset []

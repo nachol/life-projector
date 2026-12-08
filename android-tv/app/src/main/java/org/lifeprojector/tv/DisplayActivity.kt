@@ -53,11 +53,23 @@ class DisplayActivity : AppCompatActivity() {
         load()
     }
 
-    private fun displayUrl(): String = Uri.parse(prefs.serverUrl).buildUpon()
-        .path("/display")
-        .appendQueryParameter("id", prefs.displayId)
-        .appendQueryParameter("name", prefs.displayName)
-        .build().toString()
+    /**
+     * The saved address is either a server (http://192.168.1.10:8080) or a pairing link copied from
+     * the controller (https://lp.example.com/screen/display?key=…). A pairing link keeps its path and
+     * key; either way this screen's id and name are added.
+     */
+    private fun displayUrl(): String {
+        val saved = Uri.parse(prefs.serverUrl)
+        val isPairingLink = saved.path?.contains("display") == true
+        val b = saved.buildUpon().clearQuery()
+        if (!isPairingLink) b.path("/display")
+        for (name in saved.queryParameterNames) {
+            if (name != "id" && name != "name") b.appendQueryParameter(name, saved.getQueryParameter(name))
+        }
+        return b.appendQueryParameter("id", prefs.displayId)
+            .appendQueryParameter("name", prefs.displayName)
+            .build().toString()
+    }
 
     private fun load() { web.loadUrl(displayUrl()) }
 

@@ -46,6 +46,12 @@ const DICT = {
     gallery_empty: 'Sube fotos con el botón de arriba para armar la galería.', gallery_seconds: 'Segundos por foto',
     gallery_transition: 'Duración de la transición', ken_burns: 'Zoom lento (Ken Burns)', gallery_restart: 'Empezar de nuevo',
     select_all: 'Todas', select_none: 'Ninguna',
+    no_displays_help_access: 'Para proyectores, TVs y Chromecast usa el "Enlace para TV" de abajo. Este código QR abre el controlador en tu celular.',
+    tv_link: 'Enlace para TV / Chromecast', copy_link: 'Copiar enlace', revoke_links: 'Revocar todos los enlaces',
+    tv_link_help: 'Las pantallas no inician sesión: abren este enlace (o escanean el QR). Solo sirve para mostrar, nunca para controlar.',
+    revoke_confirm: '¿Revocar todos los enlaces de pantalla? Las pantallas conectadas se desconectan y necesitan un enlace nuevo.',
+    signed_in_as: 'Sesión:', logout: 'Cerrar sesión', preparing_link: 'Preparando el enlace, prueba de nuevo en un segundo…',
+    file_too_large: 'Archivo demasiado grande (máximo {mb} MB).',
   },
   en: {
     app_tagline: 'Projection mapping & ambient visuals',
@@ -94,6 +100,12 @@ const DICT = {
     gallery_empty: 'Upload photos with the button above to build the gallery.', gallery_seconds: 'Seconds per photo',
     gallery_transition: 'Transition length', ken_burns: 'Slow zoom (Ken Burns)', gallery_restart: 'Start over',
     select_all: 'All', select_none: 'None',
+    no_displays_help_access: 'For projectors, TVs and Chromecast use the "Link for TV" below. This QR code opens the controller on your phone.',
+    tv_link: 'Link for TV / Chromecast', copy_link: 'Copy link', revoke_links: 'Revoke all links',
+    tv_link_help: 'Screens don\'t sign in: they open this link (or scan the QR). It can only show, never control.',
+    revoke_confirm: 'Revoke every display link? Connected screens disconnect and need a new link.',
+    signed_in_as: 'Signed in:', logout: 'Sign out', preparing_link: 'Preparing the link, try again in a second…',
+    file_too_large: 'File too large (max {mb} MB).',
   },
 };
 

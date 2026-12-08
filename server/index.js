@@ -11,6 +11,8 @@ import QRCode from 'qrcode';
 import selfsigned from 'selfsigned';
 import { Store, isValidId, isAllowedMedia, safeMediaName, mediaKind } from './store.js';
 import { Hub } from './hub.js';
+import { AccessVerifier, readCookie } from './access.js';
+import { DisplayKeys } from './displaykeys.js';
 import { PRESET_SCENES, sanitizeCustomEffect } from '../public/js/core/catalog.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -26,12 +28,67 @@ const cfg = {
   token: process.env.ACCESS_TOKEN || '',
   maxUploadBytes: Number(process.env.MAX_UPLOAD_MB || 1024) * 1024 * 1024,
   mdns: (process.env.MDNS || 'true').toLowerCase() !== 'false',
+  // Cloudflare Access (see docs/cloudflare-tunnel.md). When both are set, every request must
+  // carry a valid Access token, except screens using a display key under /screen.
+  accessTeam: process.env.CF_ACCESS_TEAM_DOMAIN || '',
+  accessAud: process.env.CF_ACCESS_AUD || '',
 };
+
+// Half-configured Access would leave /screen reachable with no protection: refuse to start.
+if (!!cfg.accessTeam !== !!cfg.accessAud) {
+  console.error('[access] Set BOTH CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD, or neither. Refusing to start.');
+  process.exit(1);
+}
 
 const store = new Store(cfg.dataDir);
 const hub = new Hub(store, cfg);
+const access = cfg.accessTeam && cfg.accessAud ? new AccessVerifier({ teamDomain: cfg.accessTeam, aud: cfg.accessAud }) : null;
+const displayKeys = new DisplayKeys({ dataDir: cfg.dataDir });
+const DISPLAY_COOKIE = 'lp_display';
 const app = express();
 app.disable('x-powered-by');
+
+/**
+ * Who is calling?
+ *  - 'user':    a person signed in through Cloudflare Access (or anyone, when Access isn't enforced: LAN mode)
+ *  - 'display': a screen holding a display key (cookie set by /api/display-session)
+ *  - 'none':    nobody we know; may only load the public app code and exchange a display key
+ */
+async function identify(req) {
+  if (!access) return { role: 'user', email: null };
+  const claims = await access.verify(AccessVerifier.tokenFrom(req));
+  if (claims) return { role: 'user', email: claims.email || null };
+  if (displayKeys.verify(readCookie(req.headers.cookie, DISPLAY_COOKIE))) return { role: 'display', email: null };
+  return { role: 'none', email: null };
+}
+
+// Screens enter through /screen/… — the one path Cloudflare Access is told to let through —
+// and the app serves it exactly like the root. What a caller may do is decided by identify(),
+// never by the path.
+// /screen exists ONLY while Access is enforced: if the Bypass rule for screen/* exists in
+// Cloudflare but enforcement is off (variables unset), /screen must not become a public copy of
+// the whole app, so it answers 404.
+const SCREEN_PREFIX = '/screen';
+const isScreenPath = (url) => url === SCREEN_PREFIX || url.startsWith(`${SCREEN_PREFIX}/`) || url.startsWith(`${SCREEN_PREFIX}?`);
+function stripScreenPrefix(url) {
+  if (!isScreenPath(url)) return url;
+  const rest = url.slice(SCREEN_PREFIX.length);
+  return rest.startsWith('/') ? rest : `/${rest}`;
+}
+
+// Logins are cookies now, so another website must not be able to use them: requests that change
+// something, and WebSocket upgrades, must come from our own origin (a missing Origin = not a browser).
+const publicHost = (() => { try { return process.env.PUBLIC_URL ? new URL(process.env.PUBLIC_URL).host : null; } catch { return null; } })();
+function originAllowed(req) {
+  if (!access) return true;
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  let host;
+  try { host = new URL(origin).host; } catch { return false; }
+  if ([req.headers.host, req.headers['x-forwarded-host'], publicHost].includes(host)) return true;
+  console.warn(`[access] refused a request from Origin ${origin} (Host ${req.headers.host}). If that is your own hostname, set PUBLIC_URL=${origin}`);
+  return false;
+}
 
 // ---------- helpers ----------
 function lanAddresses() {
@@ -51,39 +108,76 @@ function requireToken(req, res, next) {
 
 const asyncRoute = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-// ---------- static ----------
+// ---------- identity & static ----------
 app.use((req, res, next) => {
+  if (isScreenPath(req.url)) {
+    if (!access) return res.status(404).json({ error: 'not found' });
+    req.url = stripScreenPrefix(req.url);
+  }
   res.set('X-Content-Type-Options', 'nosniff');
   res.set('Referrer-Policy', 'no-referrer');
   next();
 });
+app.use(asyncRoute(async (req, res, next) => {
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !originAllowed(req)) return res.status(403).json({ error: 'origin not allowed' });
+  req.who = await identify(req);
+  next();
+}));
+const allow = (...roles) => (req, res, next) => (roles.includes(req.who.role) ? next() : res.status(401).json({ error: 'unauthorized' }));
 app.use(express.static(path.join(ROOT, 'public'), {
   extensions: ['html'],
   setHeaders(res, file) {
     if (file.endsWith('.html') || file.endsWith('.js') || file.endsWith('.css')) res.set('Cache-Control', 'no-cache');
   },
 }));
-app.use('/media', express.static(store.paths.media, { maxAge: '1h', acceptRanges: true }));
+// Photos are private: only signed-in users and paired screens, and never cached by a CDN edge.
+app.use('/media', allow('user', 'display'), express.static(store.paths.media, {
+  acceptRanges: true,
+  setHeaders(res) { res.set('Cache-Control', 'private, max-age=3600'); },
+}));
 
 // ---------- API ----------
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 
 app.get('/api/info', (req, res) => {
+  const base = { name: cfg.name, version: cfg.version, access: { enabled: !!access, role: req.who.role } };
+  if (req.who.role !== 'user') return res.json(base);
   res.json({
-    name: cfg.name, version: cfg.version, needsToken: !!cfg.token,
+    ...base,
+    access: { ...base.access, email: req.who.email },
+    needsToken: !!cfg.token, maxUploadMB: Math.floor(cfg.maxUploadBytes / 1048576),
     httpPort: cfg.port, httpsPort: cfg.httpsPort || null, addresses: lanAddresses(),
     publicUrl: process.env.PUBLIC_URL || null,
   });
 });
 
-app.get('/api/qr', asyncRoute(async (req, res) => {
+// A screen trades its display key for a cookie, so <img>/<video>/WebSocket requests carry it.
+app.post('/api/display-session', express.json({ limit: '4kb' }), (req, res) => {
+  const key = String(req.body?.key || '');
+  const payload = displayKeys.verify(key);
+  if (!payload) return res.status(401).json({ error: 'invalid display key' });
+  const secure = req.secure || req.get('x-forwarded-proto') === 'https';
+  const maxAge = Math.max(0, Math.floor((payload.exp - Date.now()) / 1000));
+  res.set('Set-Cookie', `${DISPLAY_COOKIE}=${encodeURIComponent(key)}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`);
+  res.json({ ok: true, expires: payload.exp });
+});
+
+app.get('/api/qr', allow('user', 'display'), asyncRoute(async (req, res) => {
   const text = String(req.query.text || '').slice(0, 500);
   if (!text) return res.status(400).end();
   const svg = await QRCode.toString(text, { type: 'svg', margin: 1, color: { dark: '#ffffff', light: '#00000000' } });
   res.type('image/svg+xml').set('Cache-Control', 'public, max-age=3600').send(svg);
 }));
 
-app.use('/api', requireToken);
+app.use('/api', allow('user'), requireToken);
+
+// Display keys (Cloudflare Access mode): minted by a signed-in user for a TV / Chromecast / projector.
+app.post('/api/display-keys', (req, res) => res.json({ key: displayKeys.issue() }));
+app.post('/api/display-keys/revoke', (req, res) => {
+  if (!displayKeys.revokeAll()) return res.status(409).json({ error: 'LP_DISPLAY_SECRET is set; change it to revoke keys' });
+  hub.disconnectDisplays();
+  res.json({ ok: true });
+});
 
 app.get('/api/displays', (req, res) => res.json(hub.displayList()));
 app.get('/api/displays/:id/state', (req, res) => {
@@ -178,8 +272,24 @@ hub.attach(wssHttp);
 
 function bindUpgrade(server) {
   server.on('upgrade', (req, socket, head) => {
-    if (!req.url.startsWith('/ws')) return socket.destroy();
-    wssHttp.handleUpgrade(req, socket, head, (ws) => wssHttp.emit('connection', ws, req));
+    if (isScreenPath(req.url) && !access) return socket.destroy();
+    const url = stripScreenPrefix(req.url);
+    if (!url.startsWith('/ws')) return socket.destroy();
+    if (!originAllowed(req)) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
+    // WebSocket upgrades bypass Express, so the same identity check runs here.
+    identify(req).then((who) => {
+      if (who.role === 'none') {
+        socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+        return;
+      }
+      wssHttp.handleUpgrade(req, socket, head, (ws) => {
+        ws.authRole = who.role; // 'display' may only connect as a display
+        wssHttp.emit('connection', ws, req);
+      });
+    }).catch(() => socket.destroy());
   });
 }
 
@@ -215,6 +325,7 @@ httpServer.listen(cfg.port, () => {
   console.log(`  Display:    http://localhost:${cfg.port}/display`);
   for (const ip of lanAddresses()) console.log(`  LAN:        http://${ip}:${cfg.port}/`);
   if (cfg.token) console.log('  Access token required (ACCESS_TOKEN is set)');
+  if (access) console.log(`  Cloudflare Access enforced (team ${cfg.accessTeam}); screens pair under ${SCREEN_PREFIX}/display`);
   console.log(`  Data dir:   ${cfg.dataDir}\n`);
 });
 
