@@ -151,7 +151,7 @@ conn.on('state', (m) => {
   $('fps').style.display = state.output.showFps ? 'block' : 'none';
 });
 
-conn.on('audio', (m) => renderer.setRemoteAudio(m.v));
+conn.on('audio', (m) => renderer.setRemoteAudio(m.v, m.s, m.w));
 
 let guides = null;
 let guidesTimer = null;
@@ -255,7 +255,7 @@ let statsAt = 0;
 function frame(now) {
   const dt = (now - last) / 1000;
   last = now;
-  if (mic.active) renderer.setRemoteAudio(mic.read());
+  if (mic.active) renderer.setRemoteAudio(mic.read(), mic.spectrum, mic.wave);
   renderer.render(dt);
   drawGuides();
   if (state.output.showFps) $('fps').textContent = `${Math.round(renderer.fps)} fps · ${Math.round(renderer.effectiveScale * 100)}%`;

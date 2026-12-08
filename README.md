@@ -29,6 +29,7 @@ Es nuestro aporte a la comunidad que usa proyectores para crear ambientes. Clón
 | | |
 |---|---|
 | 🎨 **20 efectos GPU** | Aurora, nebulosa, fuego, agua/cáusticas, nubes, líquido, plasma, túnel, caleidoscopio, mandala, hiperespacio, cristales, panal, ondas de luz, lámpara de lava, lluvia digital, degradado, color sólido, patrones de prueba… |
+| 🎵 **8 visualizadores de música** | Al estilo de los reproductores clásicos: analizador de espectro con picos que caen, osciloscopio, osciloscopio circular, barras y ondas, y cuatro con *feedback* (remolino líquido, túnel de ecos, caleidoscopio pulsante, humo ambiental). Reaccionan al espectro completo del micrófono del celular o de la pantalla, siguen el BPM, y se mueven suave aunque no haya audio. |
 | ✨ **10 sistemas de partículas** | Simulados 100 % en GPU (WebGL2 transform feedback), hasta **250 000 partículas** con estelas: campo de flujo, galaxia, luciérnagas, nieve, brasas, lluvia, atractor extraño, vórtice, fuente, bokeh. Se combinan con cualquier efecto. |
 | 🧱 **Mapping de superficies** | Varias superficies por pantalla, cada una con su efecto. Arrastra 4 esquinas (corner-pin con homografía real) para calzar con cuadros, columnas, muebles o fachadas. Opacidad, borde suave, mezcla aditiva. |
 | ⛔ **Zonas de protección** | Polígonos que **bloquean la luz** (ojos, ventanas, TVs, cuadros) o que limitan la proyección a una forma. Con borde difuminado. |
@@ -140,7 +141,7 @@ Life Projector is a web app that turns any projector, TV or Google TV into a can
 
 ### Features
 
-- **20 GPU shader effects** and **10 GPU particle systems** (WebGL2 transform feedback, up to 250k particles with trails), combinable per surface.
+- **20 GPU shader effects**, **8 music visualizers** in the spirit of the classic media players (spectrum analyzer with falling peaks, oscilloscopes, bars & waves, and feedback-based swirl, echo tunnel, kaleidoscope and smoke), and **10 GPU particle systems** (WebGL2 transform feedback, up to 250k particles with trails), combinable per surface.
 - **Multi-surface corner-pin mapping** with true perspective (homography), soft edges, opacity and additive blending.
 - **Protection zones**: feathered polygons that block light (eyes, windows, screens) or restrict projection to a shape.
 - **Optics**: 4-corner keystone, mirror / flip (rear & ceiling mount), brightness, contrast, gamma, saturation, colour temperature, vignette, **edge blending** for multi-projector setups, test patterns.

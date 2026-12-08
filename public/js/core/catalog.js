@@ -14,11 +14,12 @@ export const PALETTES = {
   ice:       { name: { es: 'Hielo', en: 'Ice' }, colors: ['#03045e', '#48cae4', '#ffffff'] },
   gold:      { name: { es: 'Oro', en: 'Gold' }, colors: ['#3d2b00', '#d4a017', '#fff4c2'] },
   mono:      { name: { es: 'Blanco', en: 'White' }, colors: ['#202020', '#9a9a9a', '#ffffff'] },
+  retro:     { name: { es: 'Ecualizador retro', en: 'Retro equalizer' }, colors: ['#00c83c', '#f5e400', '#ff2a1a'] },
 };
 
 const P = (label, def = 0.5, min = 0, max = 1, step = 0.01) => ({ label, def, min, max, step });
 
-// category: ambient | party | nature | geometric | utility
+// category: ambient | party | nature | geometric | visualizer | utility
 export const EFFECTS = {
   none:        { name: { es: 'Ninguno', en: 'None' }, category: 'utility', palette: 'mono' },
   aurora:      { name: { es: 'Aurora', en: 'Aurora' }, category: 'nature', palette: 'aurora',
@@ -55,6 +56,24 @@ export const EFFECTS = {
                  p1: P({ es: 'Columnas', en: 'Columns' }, 0.5), p2: P({ es: 'Estela', en: 'Trail' }, 0.4) },
   gradient:    { name: { es: 'Degradado ambiente', en: 'Ambient gradient' }, category: 'ambient', palette: 'sunset',
                  p1: P({ es: 'Frecuencia', en: 'Frequency' }, 0.4), p2: P({ es: '—', en: '—' }, 0) },
+  // Music visualizers. They react to the full spectrum and waveform when a microphone feeds the
+  // screen, follow the BPM otherwise, and keep moving gently even with no audio at all.
+  spectrum:    { name: { es: 'Analizador de espectro', en: 'Spectrum analyzer' }, category: 'visualizer', palette: 'retro',
+                 p1: P({ es: 'Barras', en: 'Bars' }, 0.45), p2: P({ es: 'Espejo', en: 'Mirror' }, 0) },
+  scope:       { name: { es: 'Osciloscopio', en: 'Oscilloscope' }, category: 'visualizer', palette: 'forest',
+                 p1: P({ es: 'Grosor', en: 'Thickness' }, 0.3), p2: P({ es: 'Brillo', en: 'Glow' }, 0.5) },
+  circscope:   { name: { es: 'Osciloscopio circular', en: 'Circular scope' }, category: 'visualizer', palette: 'neon',
+                 p1: P({ es: 'Grosor', en: 'Thickness' }, 0.3), p2: P({ es: 'Rayos', en: 'Spikes' }, 0.4) },
+  barswaves:   { name: { es: 'Barras y ondas', en: 'Bars and waves' }, category: 'visualizer', palette: 'ocean',
+                 p1: P({ es: 'Barras', en: 'Bars' }, 0.4), p2: P({ es: 'Brillo de onda', en: 'Wave glow' }, 0.4) },
+  swirl:       { name: { es: 'Remolino líquido', en: 'Liquid swirl' }, category: 'visualizer', palette: 'aurora',
+                 p1: P({ es: 'Giro', en: 'Spin' }, 0.4), p2: P({ es: 'Ondulación', en: 'Ripple' }, 0.4) },
+  echotunnel:  { name: { es: 'Túnel de ecos', en: 'Echo tunnel' }, category: 'visualizer', palette: 'cyberpunk',
+                 p1: P({ es: 'Velocidad', en: 'Speed' }, 0.4), p2: P({ es: 'Simetría', en: 'Symmetry' }, 0.3) },
+  pulsekaleido:{ name: { es: 'Caleidoscopio pulsante', en: 'Pulsing kaleidoscope' }, category: 'visualizer', palette: 'neon',
+                 p1: P({ es: 'Segmentos', en: 'Segments' }, 0.4), p2: P({ es: 'Tamaño', en: 'Size' }, 0.5) },
+  smoke:       { name: { es: 'Humo ambiental', en: 'Ambient smoke' }, category: 'visualizer', palette: 'sunset',
+                 p1: P({ es: 'Esferas', en: 'Orbs' }, 0.5), p2: P({ es: 'Difusión', en: 'Spread' }, 0.4) },
   solid:       { name: { es: 'Color sólido', en: 'Solid color' }, category: 'utility', palette: 'sunset' },
   testgrid:    { name: { es: 'Patrón: grilla', en: 'Pattern: grid' }, category: 'utility', palette: 'mono',
                  p1: P({ es: 'Divisiones', en: 'Divisions' }, 0.3) },

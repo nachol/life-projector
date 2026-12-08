@@ -180,7 +180,14 @@ export class Hub {
         break;
       }
       case 'audio': {
-        this.toDisplay(id, { t: 'audio', v: msg.v });
+        // Clients are only trusted to send small arrays of numbers: anything else is dropped.
+        const nums = (a, n, max) => (Array.isArray(a) && a.length === n ? a.map((x) => Math.max(0, Math.min(max, Math.round(Number(x) * 1000) / 1000 || 0))) : undefined);
+        const out = { t: 'audio', v: nums(msg.v, 4, 2) };
+        if (!out.v) break;
+        const s = nums(msg.s, 32, 255), w = nums(msg.w, 64, 255);
+        if (s) out.s = s.map(Math.round);
+        if (w) out.w = w.map(Math.round);
+        this.toDisplay(id, out);
         break;
       }
       case 'cmd': {

@@ -38,6 +38,9 @@ const HELP = {
 Sliders:   uP1, uP2 (0..1)
 Paleta:    pal(x) mezcla los 3 colores · uC1 uC2 uC3
 Audio:     level() bass() mids() highs()
+Espectro:  audioSpec(x) audioPeak(x) 0..1 (x 0 = graves) · audioWave(x) -1..1
+Feedback:  feedback(uv) = cuadro anterior · feedbackFade(c, 0.96) · lpRot(a)
+           (si usás feedback, tono e intensidad los aplicás vos a lo nuevo)
 Ruido:     noise(p) fbm(p) hash21(p) hash22(p) hash11(x)
 Otros:     uRes (tamaño en píxeles), PI, TAU, hueShift(c, h)
 Tono, intensidad y reacción al audio se aplican solos.`,
@@ -48,6 +51,9 @@ Tono, intensidad y reacción al audio se aplican solos.`,
 Sliders:   uP1, uP2 (0..1)
 Palette:   pal(x) blends the 3 colours · uC1 uC2 uC3
 Audio:     level() bass() mids() highs()
+Spectrum:  audioSpec(x) audioPeak(x) 0..1 (x 0 = bass) · audioWave(x) -1..1
+Feedback:  feedback(uv) = previous frame · feedbackFade(c, 0.96) · lpRot(a)
+           (with feedback, apply hue and intensity to what you draw yourself)
 Noise:     noise(p) fbm(p) hash21(p) hash22(p) hash11(x)
 Other:     uRes (size in pixels), PI, TAU, hueShift(c, h)
 Hue, intensity and audio reactivity are applied for you.`,

@@ -2,12 +2,18 @@
 //   vec3 effect(vec2 uv, vec2 p, float t)
 // uv: 0..1 surface coordinates (y up), p: centred, aspect-corrected and scaled, t: effect time.
 // Uniforms available: uRes, uP1, uP2, uC1..uC3 (palette), uAudio (level, bass, mid, high), uAudioReact.
+// Visualizer helpers: audioSpec(x) / audioPeak(x) (spectrum and falling peak caps, 0..1, x 0 = bass),
+// audioWave(x) (waveform, -1..1). Effects that call feedback(uv) get their own previous frame and
+// skip the usual hue/intensity post-step (it would compound every frame); they apply it to what
+// they draw new instead, and fade the old frame with feedbackFade().
 
 export const COMMON = `#version 300 es
+#define LP_FEEDBACK 0
 precision highp float;
 in vec2 vUv;
 out vec4 outColor;
-uniform float uTime, uIntensity, uScale, uP1, uP2, uHue, uAudioReact;
+uniform float uTime, uIntensity, uScale, uP1, uP2, uHue, uAudioReact, uDeltaTime;
+uniform sampler2D uAudioTex, uFeedback;
 uniform vec2 uRes;
 uniform vec3 uC1, uC2, uC3;
 uniform vec4 uAudio;
@@ -43,6 +49,16 @@ float level() { return uAudio.x * uAudioReact; }
 float bass() { return uAudio.y * uAudioReact; }
 float mids() { return uAudio.z * uAudioReact; }
 float highs() { return uAudio.w * uAudioReact; }
+float audioSpec(float x) { return texture(uAudioTex, vec2((clamp(x, 0., 1.) * 31. + .5) / 64., .125)).r; }
+float audioPeak(float x) { return texture(uAudioTex, vec2((clamp(x, 0., 1.) * 31. + .5) / 64., .375)).r; }
+float audioWave(float x) { return texture(uAudioTex, vec2((clamp(x, 0., 1.) * 63. + .5) / 64., .625)).r * 2. - 1.; }
+vec3 feedback(vec2 uv) {
+  if (any(lessThan(uv, vec2(0.))) || any(greaterThan(uv, vec2(1.)))) return vec3(0.);
+  return texture(uFeedback, uv).rgb;
+}
+// keep = how much survives per frame at 60 fps; the floor lets dim trails really reach black.
+vec3 feedbackFade(vec3 c, float keep) { return max(c * pow(keep, uDeltaTime * 60.) - 1. / 255., 0.); }
+mat2 lpRot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
 `;
 
 const MAIN = `
@@ -50,10 +66,18 @@ void main() {
   float aspect = uRes.x / max(uRes.y, 1.);
   vec2 p = (vUv - 0.5) * vec2(aspect, 1.) * 2. / max(uScale, 0.05);
   vec3 col = effect(vUv, p, uTime);
+#if LP_FEEDBACK
+  outColor = vec4(clamp(col, 0., 1.), 1.);
+#else
   col = hueShift(col, uHue);
   col *= uIntensity * (1. + 0.5 * level());
   outColor = vec4(max(col, 0.), 1.);
+#endif
 }`;
+
+/** Effects that read their previous frame (built-in or custom) call feedback(). */
+export const usesFeedback = (src) => /\bfeedback\s*\(/.test(String(src || ''));
+const withFeedback = (common, src) => (usesFeedback(src) ? common.replace('#define LP_FEEDBACK 0', '#define LP_FEEDBACK 1') : common);
 
 export const EFFECT_GLSL = {
   none: `vec3 effect(vec2 uv, vec2 p, float t) { return vec3(0.); }`,
@@ -354,6 +378,191 @@ vec3 effect(vec2 uv, vec2 p, float t) {
   return col / max(uIntensity, 0.01);
 }`,
 
+  // ---------- visualizers (original, in the spirit of the classic music players) ----------
+  spectrum: `
+vec3 effect(vec2 uv, vec2 p, float t) {
+  float n = floor(mix(12., 48., uP1));
+  float mirror = step(0.5, uP2);
+  float x = uv.x * n, i = floor(x), fx = fract(x);
+  float bx = (i + .5) / n;
+  float y = mirror > .5 ? abs(uv.y - .5) * 2. : uv.y;
+  float gain = mix(.55, 1.25, uAudioReact);
+  float h = min(.97, .02 + audioSpec(bx) * gain);
+  float pk = min(.985, .02 + audioPeak(bx) * gain);
+  float bar = step(.14, fx) * step(fx, .86);
+  float led = step(.22, fract(y * 30.));
+  vec3 c = y < .5 ? mix(uC1, uC2, y * 2.) : mix(uC2, uC3, y * 2. - 1.);
+  vec3 col = c * bar * led * (step(y, h) + .06);
+  float cap = bar * (1. - smoothstep(.006, .011, abs(y - pk - .012)));
+  return max(col, mix(c, vec3(1.), .55) * cap);
+}`,
+
+  scope: `
+float scopeY(float x) { return .5 + audioWave(x) * .42 * mix(.5, 1.4, uAudioReact); }
+vec3 effect(vec2 uv, vec2 p, float t) {
+  float e = .5 / 63.;
+  float y = scopeY(uv.x);
+  float slope = (scopeY(uv.x + e) - scopeY(uv.x - e)) / (2. * e) * uRes.y / uRes.x;
+  float d = abs(uv.y - y) * uRes.y / sqrt(1. + slope * slope);
+  float px = uRes.y / 720.;
+  float thick = mix(1.5, 7., uP1) * px;
+  float core = 1. - smoothstep(thick * .5, thick, d);
+  float glow = exp(-d / (thick * mix(2., 10., uP2)));
+  vec2 g = uv * vec2(10., 8.);
+  vec2 gd = abs(fract(g + .5) - .5) / fwidth(g);
+  float grid = 1. - min(min(gd.x, gd.y), 1.);
+  vec3 c = pal(uv.x * .5 + t * .03);
+  return uC1 * .1 * grid + c * glow * .7 + mix(c, vec3(1.), .5) * core;
+}`,
+
+  circscope: `
+vec3 effect(vec2 uv, vec2 p, float t) {
+  vec2 q = lpRot(t * .15) * p;
+  float r = length(q), a = atan(q.y, q.x);
+  float x = abs(fract(a / TAU) * 2. - 1.);           // mirrored around the circle: no seam
+  float R = .52 + bass() * .12;
+  float rr = R + audioWave(fract(x * .5 + t * .02)) * .28 * mix(.5, 1.4, uAudioReact);
+  float px = 2. / uRes.y;
+  float d = abs(r - rr);
+  float ring = (1. - smoothstep(px * mix(1., 4., uP1), px * mix(2.5, 7., uP1), d)) + exp(-d / (px * 18.)) * .5;
+  // spectrum spikes pointing inwards
+  float segs = floor(mix(24., 96., uP2));
+  float sa = fract(a / TAU * segs);
+  float band = audioSpec(abs(fract(floor(a / TAU * segs) / segs) * 2. - 1.));
+  float inner = R * .82;
+  float spike = step(abs(sa - .5), .28) * step(r, inner) * step(inner - band * .45, r);
+  // pulsing dots on the outer orbit
+  float dots = 0.;
+  for (int i = 0; i < 12; i++) {
+    float fi = float(i);
+    vec2 c = (R + .25 + audioSpec(fi / 11.) * .15) * vec2(cos(fi / 12. * TAU - t * .3), sin(fi / 12. * TAU - t * .3));
+    dots += exp(-length(q - c) / (px * (3. + audioSpec(fi / 11.) * 10.)));
+  }
+  vec3 c1 = pal(a / TAU + t * .05), c2 = pal(r + t * .08);
+  return c1 * ring + c2 * spike * .9 + uC3 * dots * .6;
+}`,
+
+  barswaves: `
+vec3 effect(vec2 uv, vec2 p, float t) {
+  float n = floor(mix(16., 64., uP1));
+  float x = uv.x * n, fx = fract(x);
+  float bx = (floor(x) + .5) / n;
+  float h = audioSpec(abs(bx * 2. - 1.)) * .42 * mix(.55, 1.3, uAudioReact) + .01;  // lows in the middle
+  float y = uv.y - .5;
+  float bar = step(.18, fx) * step(fx, .82);
+  float up = step(0., y) * step(y, h);
+  float down = step(y, 0.) * step(-y, h * .6) * (1. + y / max(h * .6, .001)) * .45;  // softer reflection
+  vec3 bc = pal(bx * .8 + t * .02);
+  vec3 col = bc * bar * (up * (.55 + y / max(h, .001) * .6) + down);
+  // waveform ribbon on top
+  float wy = audioWave(uv.x) * .18 * mix(.5, 1.4, uAudioReact) + .5 + .03 * sin(uv.x * 6. + t);
+  float d = abs(uv.y - wy) * uRes.y;
+  float px = uRes.y / 720.;
+  float line = (1. - smoothstep(1.5 * px, 3. * px, d)) + exp(-d / (px * mix(6., 26., uP2))) * .5;
+  // a faint horizon
+  float hz = exp(-abs(y) * 60.) * .25;
+  return col + uC3 * line + uC2 * hz;
+}`,
+
+  swirl: `
+vec3 effect(vec2 uv, vec2 p, float t) {
+  float k = uDeltaTime * 60.;
+  float aspect = uRes.x / uRes.y;
+  vec2 c = vec2(.5) + .08 * vec2(sin(t * .31), cos(t * .23));
+  vec2 d = (uv - c) * vec2(aspect, 1.);
+  float r = length(d);
+  float rot = (.004 + .016 * uP1) * (1. + bass() * 1.5) + .006 * sin(r * 7. - t);
+  float zoom = pow(1. - (.003 + .009 * uP1) * (1. + bass()), k);
+  d = lpRot(rot * k) * d * zoom;
+  d += .0025 * k * (.3 + uP2) * vec2(sin(d.y * 11. + t * 2.), cos(d.x * 11. - t * 1.7));
+  vec3 prev = feedbackFade(hueShift(feedback(c + d / vec2(aspect, 1.)), .0015 * k), .965);
+  // new ink: a rotating oscilloscope line through the centre, and a bass ring
+  vec2 q = lpRot(t * .21) * p;
+  float wy = audioWave(clamp(q.x * .5 + .5, 0., 1.)) * .35 * mix(.5, 1.4, uAudioReact);
+  float px = 2. / uRes.y;
+  float line = (1. - smoothstep(px * 1.5, px * 3.5, abs(q.y - wy))) * step(abs(q.x), 1.);
+  float lows = audioSpec(.08) * mix(.5, 1.4, uAudioReact);
+  float ring = (1. - smoothstep(px, px * 3., abs(length(p) - .2 - lows * .35))) * (.35 + lows);
+  vec3 ink = hueShift(pal(t * .07 + length(p) * .3), uHue) * (line + ring) * uIntensity;
+  return max(prev, ink);
+}`,
+
+  echotunnel: `
+vec3 effect(vec2 uv, vec2 p, float t) {
+  float k = uDeltaTime * 60.;
+  float aspect = uRes.x / uRes.y;
+  vec2 d = (uv - .5) * vec2(aspect, 1.);
+  d = lpRot((.002 + mids() * .01) * k * sin(t * .2)) * d * pow(1. + (.012 + .025 * uP1) * (1. + bass()), k);
+  vec3 prev = feedbackFade(feedback(.5 + d / vec2(aspect, 1.)), .975);
+  // new ring at the rim, shaped by the spectrum
+  float r = length(p), a = atan(p.y, p.x);
+  float spokes = floor(mix(1., 8., uP2));
+  float x = abs(fract(a / TAU * spokes + t * .03) * 2. - 1.);
+  float R = .82 + audioSpec(x) * .25 * mix(.5, 1.4, uAudioReact);
+  float px = 2. / uRes.y;
+  float ring = 1. - smoothstep(px * 2., px * 5., abs(r - R));
+  vec3 ink = hueShift(pal(t * .1 + x * .3), uHue) * ring * uIntensity;
+  return max(prev, ink);
+}`,
+
+  pulsekaleido: `
+vec2 kaleidoFold(vec2 d, float segs, float spin) {
+  float r = length(d), a = atan(d.y, d.x) + spin;
+  float w = TAU / segs;
+  a = abs(mod(a, w) - w * .5);
+  return r * vec2(cos(a), sin(a));
+}
+vec3 effect(vec2 uv, vec2 p, float t) {
+  float k = uDeltaTime * 60.;
+  float aspect = uRes.x / uRes.y;
+  float segs = floor(mix(4., 12., uP1));
+  // the previous frame, folded into mirrored wedges and slowly expanding outwards
+  vec2 d = kaleidoFold((uv - .5) * vec2(aspect, 1.), segs, t * .05);
+  d = lpRot(.008 * k * (1. + mids())) * d * pow(.982 - .01 * bass(), k);
+  vec3 prev = feedbackFade(feedback(.5 + d / vec2(aspect, 1.)), .972);
+  // new ink, drawn in the same folded space so it is symmetric from the start
+  vec2 q = kaleidoFold(p, segs, t * .05);
+  vec3 ink = vec3(0.);
+  float w = TAU / segs;
+  for (int i = 0; i < 5; i++) {
+    float fi = float(i);
+    float e = audioSpec(.05 + fi * .22) * mix(.5, 1.5, uAudioReact);
+    float ang = w * .5 * (.5 + .5 * sin(t * (.4 + fi * .13) + fi * 2.3));  // anywhere inside the wedge
+    float rad = .15 + .6 * (.5 + .5 * sin(t * (.23 + fi * .07) + fi * 1.3));
+    vec2 c = rad * vec2(cos(ang), sin(ang));
+    float s = (.03 + .1 * e) * mix(.6, 1.6, uP2);
+    ink += pal(fi * .2 + t * .05) * smoothstep(s, s * .35, length(q - c));
+  }
+  return max(prev, hueShift(ink, uHue) * uIntensity);
+}`,
+
+  smoke: `
+vec3 effect(vec2 uv, vec2 p, float t) {
+  float k = uDeltaTime * 60.;
+  float aspect = uRes.x / uRes.y;
+  // gentle swirl plus a 4-tap blur: the trails spread out like smoke
+  vec2 d = (uv - .5) * vec2(aspect, 1.);
+  float r = length(d);
+  d = lpRot(.003 * k * sin(t * .13 + r * 3.)) * d * pow(.997, k);
+  d += .0015 * k * vec2(noise(d * 4. + t * .3) - .5, noise(d * 4. - t * .3 + 7.) - .5);
+  vec2 s = .5 + d / vec2(aspect, 1.);
+  vec2 o = (1. + uP2 * 2.) / uRes;
+  vec3 prev = (feedback(s + vec2(o.x, 0.)) + feedback(s - vec2(o.x, 0.)) + feedback(s + vec2(0., o.y)) + feedback(s - vec2(0., o.y))) * .25;
+  prev = feedbackFade(prev, .985);
+  // glowing orbs on slow Lissajous paths, swelling with the music
+  vec3 ink = vec3(0.);
+  float n = floor(mix(2., 6., uP1));
+  for (int i = 0; i < 6; i++) {
+    float fi = float(i);
+    if (fi >= n) break;
+    vec2 c = vec2(sin(t * (.23 + fi * .07) + fi * 1.7) * aspect * .7, sin(t * (.31 + fi * .05) + fi * 2.9) * .7);
+    float e = audioSpec(fi / max(n - 1., 1.));
+    float rad = .07 + .14 * e * mix(.5, 1.5, uAudioReact);
+    ink += pal(fi / n + t * .03) * exp(-length(p - c) / rad) * (.6 + e);
+  }
+  return max(prev, hueShift(min(ink, vec3(1.)), uHue) * uIntensity);
+}`,
+
   testbars: `
 vec3 effect(vec2 uv, vec2 p, float t) {
   vec3 bars[8] = vec3[8](vec3(1.), vec3(1., 1., 0.), vec3(0., 1., 1.), vec3(0., 1., 0.), vec3(1., 0., 1.), vec3(1., 0., 0.), vec3(0., 0., 1.), vec3(0.));
@@ -365,7 +574,7 @@ vec3 effect(vec2 uv, vec2 p, float t) {
 
 export function effectFragmentSource(id) {
   const body = EFFECT_GLSL[id] || EFFECT_GLSL.none;
-  return COMMON + body + MAIN;
+  return withFeedback(COMMON, body) + body + MAIN;
 }
 
 const PHOTO_HELPERS = `
@@ -645,7 +854,7 @@ void main() {
 const COMMON_OFFSET = COMMON.split('\n').length - 1; // lines before the user's first line
 
 export function customFragmentSource(glsl) {
-  return COMMON + String(glsl) + '\n' + MAIN;
+  return withFeedback(COMMON, glsl) + String(glsl) + '\n' + MAIN;
 }
 
 /**
