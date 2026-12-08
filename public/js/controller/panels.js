@@ -96,7 +96,7 @@ function effect(app) {
     ? { name: sf.custom?.name || 'Custom', p1: { label: sf.custom?.p1Label || 'P1' }, p2: { label: sf.custom?.p2Label || 'P2' } }
     : EFFECTS[sf.effect] || EFFECTS.none;
   const set = (fn, opts) => app.commit((st) => { const s = st.surfaces.find((x) => x.id === sf.id); if (s) fn(s); }, opts);
-  const cats = ['all', 'ambient', 'nature', 'party', 'geometric', 'utility'];
+  const cats = ['all', 'ambient', 'nature', 'party', 'geometric', 'visualizer', 'utility'];
   const cat = app.effectCat || 'all';
   const effects = Object.entries(EFFECTS).filter(([id, e]) => cat === 'all' || e.category === cat);
 

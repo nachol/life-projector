@@ -152,6 +152,12 @@ failures back in their `stats` message (`shaderErrors`) and keep rendering the l
    vec3 effect(vec2 uv, vec2 p, float t) { return pal(fbm(p + t * .1)); }
    ```
    Helpers: `noise`, `fbm`, `hash21`, `hash22`, `pal(t)` (3-colour palette), `bass()`, `level()`, uniforms `uP1`, `uP2`.
+   Visualizers also get `audioSpec(x)` / `audioPeak(x)` (32-band log spectrum and falling peak caps)
+   and `audioWave(x)` (64-sample waveform), read from a small audio texture the renderer refreshes
+   every frame. With a microphone this is real data (the controller sends it at ~30 Hz, the server
+   validates the array sizes); in BPM mode or with no audio it is synthesised so the screen never
+   goes black. An effect that calls `feedback(uv)` gets its own previous frame: the renderer keeps
+   a second target per surface and ping-pongs them, and skips the hue/intensity post-step for it.
 2. Add metadata in `public/js/core/catalog.js` (`EFFECTS`): names (es/en), category, palette, labels for p1/p2.
 3. `npm test` checks the two lists match. The thumbnail is generated automatically the first time the controller loads.
 

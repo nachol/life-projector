@@ -86,6 +86,14 @@ export class Target {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return true;
   }
+  clearTo(r = 0, g = 0, b = 0, a = 1) {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb);
+    gl.viewport(0, 0, this.w, this.h);
+    gl.clearColor(r, g, b, a);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
   bind() {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb);

@@ -72,8 +72,13 @@ function loop(now) {
   if (app.mic.active) {
     const v = app.mic.read();
     if (app.state?.audio.mode === 'remote') {
-      conn.send({ t: 'audio', displayId: app.displayId, v: v.map((x) => +x.toFixed(3)) });
-      renderer?.setRemoteAudio(v);
+      const s = Array.from(app.mic.spectrum), w = Array.from(app.mic.wave);
+      // ~30 messages a second is plenty for the screens and keeps the tunnel quiet.
+      if (now - (loop.sent || 0) >= 32) {
+        loop.sent = now;
+        conn.send({ t: 'audio', displayId: app.displayId, v: v.map((x) => +x.toFixed(3)), s, w });
+      }
+      renderer?.setRemoteAudio(v, s, w);
     }
   }
   if (app.tab === 'audio') {

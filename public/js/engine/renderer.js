@@ -7,7 +7,7 @@
 //  3. The final pass warps the scene through the global keystone, applies protection
 //     masks, edge blending, colour correction, flips and master fades.
 import { Program, Target, FULLSCREEN_VS, createFullscreenTriangle, hexToRgb } from './gl.js';
-import { effectFragmentSource, MEDIA_FS, ART_FS, EFFECT_GLSL, customFragmentSource, parseShaderErrors, hashString } from './effects-glsl.js';
+import { effectFragmentSource, usesFeedback, MEDIA_FS, ART_FS, EFFECT_GLSL, customFragmentSource, parseShaderErrors, hashString } from './effects-glsl.js';
 import { ParticleSystem } from './particles.js';
 import { squareToQuad, invert3, toGL } from '../core/homography.js';
 import { withBase } from '../core/base.js';
@@ -112,6 +112,9 @@ uniform vec4 uColor;
 void main() { o = uColor; }`;
 
 const FIT = { cover: 0, contain: 1, stretch: 2 };
+// Audio texture for the visualizer effects: row 0 spectrum, row 1 falling peak caps, row 2 waveform.
+const SPEC_N = 32, WAVE_N = 64, AUDIO_TEX_W = 64, AUDIO_TEX_H = 4;
+const AUDIO_UNIT = 4, FEEDBACK_UNIT = 5;
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 export class Renderer {
@@ -141,8 +144,14 @@ export class Renderer {
     this.snap = new Target(gl, 2, 2);
     this.runtimes = new Map();
     this.state = normalizeState(null);
-    this.remoteAudio = { v: [0, 0, 0, 0], at: 0 };
+    this.remoteAudio = { v: [0, 0, 0, 0], s: null, w: null, at: 0 };
     this.audioValues = [0, 0, 0, 0];
+    this.spectrum = new Float32Array(SPEC_N);
+    this.peaks = new Float32Array(SPEC_N);
+    this.peakHold = new Float32Array(SPEC_N);
+    this.wave = new Float32Array(WAVE_N).fill(0.5);
+    this.audioBytes = new Uint8Array(AUDIO_TEX_W * AUDIO_TEX_H);
+    this.audioTex = this.#createAudioTex();
     this.maskTex = this.#createTex();
     this.maskKey = '';
     this.hasMask = false;
@@ -173,6 +182,34 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
     return t;
+  }
+
+  #createAudioTex() {
+    const gl = this.gl;
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, AUDIO_TEX_W, AUDIO_TEX_H, 0, gl.RED, gl.UNSIGNED_BYTE, this.audioBytes);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    return t;
+  }
+
+  #uploadAudioTex() {
+    const b = this.audioBytes, gl = this.gl;
+    for (let i = 0; i < SPEC_N; i++) {
+      b[i] = Math.round(Math.min(1, this.spectrum[i]) * 255);
+      b[AUDIO_TEX_W + i] = Math.round(Math.min(1, this.peaks[i]) * 255);
+    }
+    for (let i = 0; i < WAVE_N; i++) b[AUDIO_TEX_W * 2 + i] = Math.round(Math.max(0, Math.min(1, this.wave[i])) * 255);
+    gl.bindTexture(gl.TEXTURE_2D, this.audioTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, AUDIO_TEX_W, AUDIO_TEX_H, gl.RED, gl.UNSIGNED_BYTE, b);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
   }
 
   effectProgram(id) {
@@ -256,8 +293,11 @@ export class Renderer {
     this.signature = sig;
   }
 
-  setRemoteAudio(v) {
-    if (Array.isArray(v) && v.length === 4) this.remoteAudio = { v: v.map((x) => Math.max(0, Math.min(2, +x || 0))), at: performance.now() };
+  /** v: [level, bass, mid, high]; s: 32 spectrum bytes; w: 64 waveform bytes (both optional). */
+  setRemoteAudio(v, s, w) {
+    if (!(Array.isArray(v) || ArrayBuffer.isView(v)) || v.length !== 4) return;
+    const bytes = (a, n) => ((Array.isArray(a) || ArrayBuffer.isView(a)) && a.length === n ? Float32Array.from(a, (x) => Math.max(0, Math.min(255, +x || 0)) / 255) : null);
+    this.remoteAudio = { v: Array.from(v, (x) => Math.max(0, Math.min(2, +x || 0))), s: bytes(s, SPEC_N), w: bytes(w, WAVE_N), at: performance.now() };
   }
 
   #snapshot() {
@@ -287,7 +327,52 @@ export class Renderer {
     }
     const k = 1 - Math.exp(-dt * 25);
     this.audioValues = this.audioValues.map((v, i) => v + (target[i] - v) * k);
+    this.#computeSpectrum(dt, a.mode);
     return this.audioValues;
+  }
+
+  /**
+   * Spectrum, peak caps and waveform for the visualizers. Real data when a microphone feeds us;
+   * otherwise a synthetic signal (from the BPM, or a slow idle one) so they never sit black.
+   */
+  #computeSpectrum(dt, mode) {
+    const live = (mode === 'remote' || mode === 'mic') && performance.now() - this.remoteAudio.at < 600;
+    const [lv, bass, mid, high] = this.audioValues;
+    const t = this.time;
+    const synthetic = !live || !this.remoteAudio.s;
+    const idle = !live && mode !== 'bpm';
+    for (let i = 0; i < SPEC_N; i++) {
+      const x = i / (SPEC_N - 1);
+      let target;
+      if (!synthetic) target = this.remoteAudio.s[i];
+      else if (idle) {
+        // A calm, always-moving "music-shaped" curve: louder lows, wandering bumps.
+        target = 0.22 + 0.18 * (1 - x) + 0.12 * Math.sin(t * 1.3 + x * 9) + 0.08 * Math.sin(t * 2.9 - x * 17 + Math.sin(t * 0.7) * 3);
+        target *= 0.8 + 0.2 * Math.sin(t * 0.5 + i);
+      } else {
+        // From the 4 bands (BPM mode or an older controller that only sends those).
+        const shape = Math.exp(-x * 4) * bass * 1.1 + Math.exp(-Math.pow((x - 0.45) * 3, 2)) * mid * 0.95 + Math.exp(-Math.pow((x - 0.85) * 4, 2)) * high * 0.9;
+        target = (shape + lv * 0.2 + 0.08 * (1 - x)) * (0.8 + 0.35 * Math.sin(i * 12.9898 + t * 7.0));
+      }
+      target = Math.max(0, Math.min(1, target));
+      const cur = this.spectrum[i];
+      this.spectrum[i] = cur + (target - cur) * (1 - Math.exp(-dt * (target > cur ? 35 : 9)));
+      // Peak caps: jump up, hold briefly, then fall.
+      if (this.spectrum[i] >= this.peaks[i]) { this.peaks[i] = this.spectrum[i]; this.peakHold[i] = 0.35; }
+      else if ((this.peakHold[i] -= dt) <= 0) this.peaks[i] = Math.max(this.spectrum[i], this.peaks[i] - dt * 0.6);
+    }
+    if (live && this.remoteAudio.w) this.wave.set(this.remoteAudio.w);
+    else {
+      const amp = idle ? 0.18 : Math.min(0.45, 0.08 + lv * 0.25);
+      for (let i = 0; i < WAVE_N; i++) {
+        const x = i / (WAVE_N - 1);
+        const y = Math.sin(x * Math.PI * 4 + t * 3) * (0.6 + 0.4 * (idle ? 0.5 : bass))
+          + Math.sin(x * Math.PI * 11 - t * 5) * (idle ? 0.25 : 0.2 + 0.4 * mid)
+          + Math.sin(x * Math.PI * 27 + t * 9) * (idle ? 0.08 : 0.25 * high);
+        this.wave[i] = 0.5 + 0.5 * y * amp;
+      }
+    }
+    this.#uploadAudioTex();
   }
 
   #runtime(s) {
@@ -301,6 +386,7 @@ export class Renderer {
 
   #disposeRuntime(rt) {
     rt.bg.dispose();
+    rt.prev?.dispose();
     rt.fx?.dispose();
     rt.ps?.dispose();
     this.#pruneMedia(rt, new Set());
@@ -455,6 +541,7 @@ export class Renderer {
     // Only reallocate when the size changes noticeably (dragging corners must stay smooth).
     if (Math.abs(rt.bg.w - w) / w > 0.12 || Math.abs(rt.bg.h - h) / h > 0.12) {
       rt.bg.resize(w, h);
+      rt.prev?.resize(w, h);
       rt.fx?.resize(w, h);
     }
     const prm = s.params;
@@ -537,14 +624,38 @@ export class Renderer {
       if (rt.medias?.size) this.#pruneMedia(rt, new Set());
       if (rt.hasBg) {
         const prog = s.effect === 'custom' ? this.#customProgram(s, rt) : this.effectProgram(s.effect);
-        rt.bg.bind();
+        // Feedback effects read their own previous frame: draw into the spare target while
+        // sampling the last one, then swap so the compose step sees the new frame.
+        const wantsFb = usesFeedback(s.effect === 'custom' ? s.custom?.glsl : EFFECT_GLSL[s.effect]);
+        const fbKey = wantsFb ? `${s.effect}:${s.custom?.id || ''}` : null;
+        if (wantsFb) {
+          if (!rt.prev) rt.prev = new Target(gl, rt.bg.w, rt.bg.h);
+          if (rt.fbKey !== fbKey) { rt.prev.clearTo(); rt.bg.clearTo(); }
+          gl.activeTexture(gl.TEXTURE0 + FEEDBACK_UNIT);
+          gl.bindTexture(gl.TEXTURE_2D, rt.bg.tex);
+          rt.prev.bind();
+        } else {
+          if (rt.prev) { rt.prev.dispose(); rt.prev = null; }
+          rt.bg.bind();
+        }
+        rt.fbKey = fbKey;
+        gl.activeTexture(gl.TEXTURE0 + AUDIO_UNIT);
+        gl.bindTexture(gl.TEXTURE_2D, this.audioTex);
+        gl.activeTexture(gl.TEXTURE0);
         if (prog) {
           prog.use()
+            .i('uAudioTex', AUDIO_UNIT).i('uFeedback', FEEDBACK_UNIT).f('uDeltaTime', dt)
             .f('uTime', rt.time).v2('uRes', rt.bg.w, rt.bg.h)
             .f('uIntensity', prm.intensity ?? 1).f('uScale', prm.scale ?? 1).f('uHue', prm.hue || 0)
             .f('uP1', prm.p1 ?? 0.5).f('uP2', prm.p2 ?? 0.5).f('uAudioReact', prm.audio ?? 0.5)
             .v3('uC1', colors[0]).v3('uC2', colors[1]).v3('uC3', colors[2]).v4('uAudio', audio);
           this.tri.draw();
+        }
+        if (wantsFb) {
+          gl.activeTexture(gl.TEXTURE0 + FEEDBACK_UNIT);
+          gl.bindTexture(gl.TEXTURE_2D, null); // never leave a render target bound as a texture
+          gl.activeTexture(gl.TEXTURE0);
+          [rt.bg, rt.prev] = [rt.prev, rt.bg];
         }
       }
     }
