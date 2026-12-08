@@ -42,8 +42,9 @@ export class DisplayKeys {
   }
 
   // No user data in the key: it ends up in links people pass around, and shorter is easier to type on a TV.
-  issue() {
-    const body = Buffer.from(JSON.stringify({ v: 1, exp: this.now() + this.ttl })).toString('base64url');
+  // `space` says which space the screen belongs to; keys minted before spaces have none (= main).
+  issue(space) {
+    const body = Buffer.from(JSON.stringify(space ? { v: 1, s: space, exp: this.now() + this.ttl } : { v: 1, exp: this.now() + this.ttl })).toString('base64url');
     return `${body}.${this.#sign(body)}`;
   }
 

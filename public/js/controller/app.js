@@ -8,6 +8,7 @@ import { renderPanel, fillThumb } from './panels.js';
 import { h, toast } from './ui.js';
 import { generateThumbs, onThumbs } from './thumbs.js';
 import { EffectEditor } from './editor.js';
+import { getSpace, setSpace } from '../core/space.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -84,7 +85,37 @@ function loop(now) {
 requestAnimationFrame(loop);
 
 // ---------------------------------------------------------------- connection
-const conn = new Connection(() => ({ role: 'controller' }));
+// ---------------------------------------------------------------- spaces (Cloudflare Access mode)
+// Settle which space we work in before connecting: the WebSocket and every API call carry it.
+app.spaces = null;
+try {
+  const info0 = await (await fetch('/api/info', { cache: 'no-store', redirect: 'manual' })).json();
+  if (info0.spaces && info0.access?.role === 'user') {
+    app.spaces = await api('/api/spaces');
+    const ids = app.spaces.spaces.map((s) => s.id);
+    if (!ids.includes(getSpace())) setSpace(ids[0] || '');
+  }
+} catch (e) { console.warn('[spaces]', e.message); }
+app.refreshSpaces = async () => {
+  try { app.spaces = await api('/api/spaces'); } catch (e) { toast(`${t('error')}: ${e.message}`); }
+  renderSpaceSelect();
+  renderPanels();
+};
+app.switchSpace = (id) => {
+  setSpace(id);
+  location.reload(); // simplest way to reset displays, scenes, photos and the connection
+};
+function renderSpaceSelect() {
+  const sel = $('space-select');
+  const sp = app.spaces?.spaces || [];
+  sel.hidden = sp.length < 2;
+  sel.replaceChildren(...sp.map((s) => h('option', { value: s.id, selected: s.id === getSpace() }, `${s.name}${s.role === 'owner' ? '' : ` (${t('space_shared')})`}`)));
+}
+$('space-select').addEventListener('change', (e) => app.switchSpace(e.target.value));
+renderSpaceSelect();
+document.querySelector('#tabs [data-tab="space"]').hidden = !app.spaces;
+
+const conn = new Connection(() => ({ role: 'controller' }), { params: () => ({ space: getSpace() }) });
 // Behind Cloudflare Access: if the connection keeps failing because the login expired, reload
 // so Access shows its login page. A server that is merely down is left to reconnect.
 conn.addEventListener('failing', async () => {

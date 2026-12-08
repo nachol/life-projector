@@ -38,6 +38,7 @@ Es nuestro aporte a la comunidad que usa proyectores para crear ambientes. Clón
 | ⟳ **Programación** | Rota escenas automáticamente cada N minutos. Lo hace el servidor, así que funciona aunque cierres el celular. |
 | ✍️ **Crea tus efectos** | Pestaña **Crear**: editor GLSL en vivo con plantillas, errores marcados por línea y vista previa al instante. Guarda en tu biblioteca y comparte como archivo `.lpfx.json`. |
 | 🖼 **Fotos con marco y estilo** | Sube fotos y videos y mapéalos sobre cualquier superficie. Marcos de **madera**, **dorado clásico**, **galería** con paspartú, **bastidor/lienzo** y **Polaroid**. Estilos **óleo**, **acuarela**, **lápiz** y **puntillismo**, y una animación en la que la foto **se pinta sola**. Respeta la orientación de las fotos del celular. |
+| 👥 **Espacios por usuario** | Detrás de Cloudflare Access, cada persona tiene su espacio (pantallas, escenas, fotos, efectos) y puede invitar a otros. Ver [docs/spaces.md](docs/spaces.md). |
 | 🎞 **Galería de fotos** | Pase de fotos con fundido, pinceladas o corte, zoom lento (Ken Burns) y orden aleatorio, dentro del mismo marco y estilo. **Todas las pantallas muestran la misma foto al mismo tiempo.** |
 | 📡 **Multi-pantalla** | Controla varios proyectores a la vez; cada uno guarda su propia calibración. Aplica una escena a todos con un toque. |
 | 📱 **Control desde el celular** | Interfaz responsive (PWA instalable), en español e inglés. Las guías de calibración se ven en la pared mientras arrastras en el celular. |
@@ -108,6 +109,7 @@ npm start
 | `TLS_KEY` / `TLS_CERT` | — | Rutas a tu propio certificado |
 | `CF_ACCESS_TEAM_DOMAIN` / `CF_ACCESS_AUD` | — | Exige un login válido de Cloudflare Access en cada petición (ver la guía) |
 | `LP_DISPLAY_KEY_DAYS` | `365` | Vigencia de los enlaces para TV |
+| `LP_LEGACY_OWNER` / `LP_LEGACY_MEMBERS` / `LP_ADMIN_EMAILS` | — | Espacios por usuario con Cloudflare Access: dueño y miembros de los datos previos, y administradores ([docs/spaces.md](docs/spaces.md)) |
 | `TUNNEL_TOKEN` | — | Token del túnel de Cloudflare (perfil `tunnel` del compose) |
 | `LP_BIND` | `0.0.0.0` | `127.0.0.1` deja la app accesible solo por el túnel |
 
@@ -165,7 +167,7 @@ docker compose up -d
 - Linux with mDNS discovery: `docker compose -f docker-compose.yml -f docker-compose.host.yml up -d`.
 - Without Docker (Node 20+): `npm install && npm start`.
 
-Publish it with valid HTTPS and Google sign-in through Cloudflare Tunnel + Access (screens pair with a view-only link): see [docs/cloudflare-tunnel.md](docs/cloudflare-tunnel.md).
+Publish it with valid HTTPS and Google sign-in through Cloudflare Tunnel + Access (screens pair with a view-only link): see [docs/cloudflare-tunnel.md](docs/cloudflare-tunnel.md). Behind Access every user gets their own space and can invite others: see [docs/spaces.md](docs/spaces.md).
 
 Ways to cast: any browser on `/display`; the Android TV APK; **Cast** button in Chrome (Presentation API → Chromecast / Google TV); **Second screen** button for an HDMI-connected projector (Window Management API).
 

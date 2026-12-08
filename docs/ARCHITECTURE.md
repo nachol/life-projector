@@ -109,6 +109,13 @@ request and WebSocket upgrade (upgrades bypass Express, so they are checked sepa
 | `display` | `lp_display` cookie holding a display key (`server/displaykeys.js`, HMAC-signed, revocable by rotating the secret) | public app code, `/media`, `/api/qr`, WebSocket **as a display only** |
 | `none` | anything else | public app code, `/api/health`, `/api/info` (minimal), exchanging a display key |
 
+With Access on, data is split into **spaces** (`server/spaces.js`): `data/` is the space `main` (everything that
+existed before), `data/spaces/<id>/` the rest, `data/spaces.json` owners and members. There is no global store: every
+API route gets its space from one middleware (`x-lp-space` header, membership checked), WebSocket upgrades settle the
+space before any message (`/ws?space=` for controllers, the display key's space for screens), and photos are served
+only to members or to screens paired to that space. A display key carries its space (`s`); keys without one belong to
+`main`. See [spaces.md](spaces.md).
+
 `/screen/…` is served exactly like `/…`: it exists only so Cloudflare Access can bypass one path for
 screens. Permissions come from the role, never from the path. Without those variables every caller is
 `user` (LAN mode, unchanged). See [cloudflare-tunnel.md](cloudflare-tunnel.md).

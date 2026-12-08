@@ -1,7 +1,6 @@
 import { isValidId } from './store.js';
 import { applyScene, normalizeState, PRESET_SCENES } from '../public/js/core/catalog.js';
 
-const MAX_MSG = 2 * 1024 * 1024;
 
 /**
  * Real-time hub. Two roles connect over WebSocket:
@@ -11,9 +10,10 @@ const MAX_MSG = 2 * 1024 * 1024;
  * display at a time; edits are persisted and relayed to the display and the other controllers.
  */
 export class Hub {
-  constructor(store, cfg) {
+  constructor(store, cfg, spaceId = 'main') {
     this.store = store;
     this.cfg = cfg;
+    this.spaceId = spaceId;
     this.displays = new Map(); // displayId -> Set<ws>
     this.controllers = new Set();
     this.live = new Map(); // displayId -> { fps, w, h, renderScale }
@@ -21,30 +21,21 @@ export class Hub {
     this.listTimer = null;
   }
 
-  attach(wss) {
-    wss.on('connection', (ws, req) => {
-      ws.isAlive = true;
-      ws.role = null;
-      ws.ip = req.headers['cf-connecting-ip'] || req.socket.remoteAddress; // real client behind Cloudflare
-      ws.on('pong', () => { ws.isAlive = true; });
-      ws.on('message', (buf, isBinary) => {
-        if (isBinary || buf.length > MAX_MSG) return;
-        let msg;
-        try { msg = JSON.parse(buf.toString()); } catch { return; }
-        try { this.handle(ws, msg); } catch (e) { console.error('[hub] error handling', msg?.t, e); }
-      });
-      ws.on('close', () => this.drop(ws));
-      ws.on('error', () => {});
-    });
-    const ping = setInterval(() => {
-      for (const ws of wss.clients) {
-        if (!ws.isAlive) { ws.terminate(); continue; }
-        ws.isAlive = false;
-        try { ws.ping(); } catch {}
-      }
-    }, 15000);
-    const sched = setInterval(() => this.tickPlaylists(), 5000);
-    wss.on('close', () => { clearInterval(ping); clearInterval(sched); });
+  /** Playlist scheduler for this space. Connections are routed here by the server (see server/index.js). */
+  start() {
+    this.sched = setInterval(() => this.tickPlaylists(), 5000);
+  }
+
+  /** Stop timers and close every connection (space deleted). */
+  stop() {
+    clearInterval(this.sched);
+    for (const set of this.displays.values()) for (const ws of set) { try { ws.close(4004, 'space deleted'); } catch {} }
+    for (const ws of this.controllers) { try { ws.close(4004, 'space deleted'); } catch {} }
+  }
+
+  /** A member was removed: close their controller connections right away. */
+  disconnectEmail(email) {
+    for (const ws of this.controllers) if (ws.email === email) { try { ws.close(4003, 'removed from space'); } catch {} }
   }
 
   send(ws, msg) {

@@ -18,8 +18,10 @@ export function safeMediaName(original) {
 
 /** Tiny JSON-file store. Writes are atomic (tmp + rename) and debounced per file. */
 export class Store {
-  constructor(dir) {
+  /** @param {string} dir  @param {{ mediaUrl?: string }} [opts] mediaUrl: public URL prefix of this store's photos */
+  constructor(dir, { mediaUrl = '/media' } = {}) {
     this.dir = dir;
+    this.mediaUrl = mediaUrl;
     this.paths = {
       displays: path.join(dir, 'displays'),
       scenes: path.join(dir, 'scenes'),
@@ -136,7 +138,7 @@ export class Store {
     for (const f of files) {
       if (!isAllowedMedia(f)) continue;
       const st = await fsp.stat(path.join(this.paths.media, f));
-      out.push({ name: f, url: `/media/${encodeURIComponent(f)}`, type: mediaKind(f), size: st.size, mtime: st.mtimeMs });
+      out.push({ name: f, url: `${this.mediaUrl}/${encodeURIComponent(f)}`, type: mediaKind(f), size: st.size, mtime: st.mtimeMs });
     }
     return out.sort((a, b) => b.mtime - a.mtime);
   }
