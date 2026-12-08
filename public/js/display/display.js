@@ -53,7 +53,15 @@ renderer.setState(state);
 const controllerUrl = `${location.origin}/`;
 $('info-name').textContent = displayName;
 $('info-url').textContent = controllerUrl;
-$('qr').src = `${BASE}/api/qr?text=${encodeURIComponent(controllerUrl + '?display=' + displayId)}`;
+// The QR is loaded after pairing (below): a screen opened from a pairing link has no session yet,
+// and the QR endpoint needs one. If it still fails, retry once the connection is up.
+const qrSrc = `${BASE}/api/qr?text=${encodeURIComponent(controllerUrl + '?display=' + displayId)}`;
+let qrOk = false;
+function loadQr() {
+  if (qrOk) return;
+  $('qr').onload = () => { qrOk = true; };
+  $('qr').src = `${qrSrc}&r=${Date.now()}`;
+}
 let infoTimer = null;
 function showInfo(ms = 0) {
   if (pairingNeeded) return;
@@ -104,6 +112,7 @@ function showPairingNeeded() {
   el.append(box);
 }
 if (storedKey()) await pair();
+loadQr();
 
 // ---------- connection ----------
 const conn = new Connection(() => ({
@@ -114,8 +123,9 @@ const conn = new Connection(() => ({
 
 conn.addEventListener('status', (e) => {
   $('status').textContent = e.detail.connected ? '' : 'Reconectando… / Reconnecting…';
-  if (!e.detail.connected) showInfo();
-  else { pairingNeeded = false; $('error').style.display = 'none'; }
+  // Show the card while reconnecting, but never leave it stuck on the projection.
+  if (!e.detail.connected) showInfo(10000);
+  else { pairingNeeded = false; $('error').style.display = 'none'; loadQr(); }
 });
 // Keeps failing: if the server says we're not allowed (cookie expired, keys revoked), re-pair
 // with the stored key; if that's refused too, say so on screen instead of spinning silently.

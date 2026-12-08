@@ -191,8 +191,8 @@ app.post('/api/display-session', express.json({ limit: '4kb' }), (req, res) => {
 app.get('/api/qr', (req, res, next) => (req.who.user || req.who.display ? next() : res.status(401).end()), asyncRoute(async (req, res) => {
   const text = String(req.query.text || '').slice(0, 500);
   if (!text) return res.status(400).end();
-  const svg = await QRCode.toString(text, { type: 'svg', margin: 1, color: { dark: '#ffffff', light: '#00000000' } });
-  res.type('image/svg+xml').set('Cache-Control', 'public, max-age=3600').send(svg);
+  const svg = await QRCode.toString(text, { type: 'svg', margin: 1, color: { dark: '#000000', light: '#ffffff' } });
+  res.type('image/svg+xml').set('Cache-Control', 'private, max-age=3600').send(svg);
 }));
 
 // ---------- API: spaces (Cloudflare Access mode only) ----------
