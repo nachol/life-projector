@@ -80,8 +80,9 @@ test('display keys: issue, verify, tamper, expiry, revocation', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lpkeys-'));
   let t = Date.now();
   const dk = new DisplayKeys({ dataDir: dir, secret: undefined, ttlDays: 1, now: () => t });
-  const key = dk.issue('me@example.com');
-  assert.equal(dk.verify(key)?.by, 'me@example.com');
+  const key = dk.issue();
+  assert.equal(dk.verify(key)?.v, 1);
+  assert.ok(!Buffer.from(key.split('.')[0], 'base64url').toString().includes('@'), 'no personal data inside the key');
   const [body, sig] = key.split('.');
   const forgedBody = Buffer.from(JSON.stringify({ v: 1, exp: t + 1e12, by: 'x' })).toString('base64url');
   assert.equal(dk.verify(`${forgedBody}.${sig}`), null, 'tampered payload');

@@ -22,8 +22,9 @@ services:
       ACCESS_TOKEN: ${ACCESS_TOKEN:-}          # optional shared token (LAN mode)
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-1024}    # behind Cloudflare use 100 (its free-plan limit)
       PUBLIC_URL: ${PUBLIC_URL:-}
-      # Cloudflare Access: set both to require a valid Access login on every request
-      # (screens use display keys under /screen). Ends plain LAN access to the app.
+      # Cloudflare Access: set BOTH (mandatory once published through the tunnel) to require a
+      # valid Access login on every request; screens use display keys under /screen.
+      # Ends plain LAN access to the controller. Only one set = the server refuses to start.
       CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
       CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
       MDNS: "false"     # mDNS needs host networking, see docker-compose.host.yml

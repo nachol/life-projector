@@ -66,6 +66,8 @@ Otra aplicación *Self-hosted*:
 
 En Access, la regla de la ruta más específica gana, así que `/screen/*` queda abierta y todo lo demás sigue protegido. Lo que entra por `/screen` lo controla la app: sin llave de pantalla no hay fotos, ni estado, ni WebSocket.
 
+> ⚠️ Desde que exista esta regla, **`CF_ACCESS_TEAM_DOMAIN` y `CF_ACCESS_AUD` son obligatorias** (paso 5). La app solo responde en `/screen` cuando las dos están configuradas: si faltan, devuelve 404 ahí. Y si pones solo una, el servidor se niega a arrancar.
+
 ### 4. El túnel
 
 Zero Trust → **Networking → Tunnels → Create a tunnel → Cloudflared**:
@@ -90,7 +92,7 @@ cp .env.example .env
 docker compose --profile tunnel up -d --build
 ```
 
-Con `CF_ACCESS_TEAM_DOMAIN` y `CF_ACCESS_AUD` definidos, la app **rechaza** cualquier petición que no traiga un token válido de Access (salvo pantallas con llave). Así, si un día publicas el hostname sin la aplicación de Access, la app falla cerrada en vez de quedar pública.
+Con `CF_ACCESS_TEAM_DOMAIN` y `CF_ACCESS_AUD` definidos, la app **rechaza** cualquier petición que no traiga un token válido de Access (salvo pantallas con llave). Así, si un día publicas el hostname sin la aplicación de Access, la app falla cerrada en vez de quedar pública. Además rechaza cambios y conexiones que vengan de otro sitio web (cabecera `Origin` ajena), para que nadie aproveche tu sesión desde otra página.
 
 > Consecuencia: abrir el controlador directo por la LAN (`http://192.168…:8080`) deja de funcionar. Todo pasa por `https://lp.tudominio.com`.
 
@@ -103,13 +105,16 @@ curl -s  https://lp.tudominio.com/screen/api/info                # …"access":{
 curl -sI https://lp.tudominio.com/screen/media/x.jpg | head -1   # 401 (las fotos piden llave)
 ```
 
-Si la primera línea devuelve `200`, **la app está pública**: revisa el paso 2.
+- Si la primera línea devuelve `200`, **la app está pública**: revisa el paso 2.
+- Si el tercer comando devuelve `"enabled":false` o un 404, **las variables `CF_ACCESS_*` no se cargaron**: detén el túnel (`docker compose --profile tunnel stop cloudflared`) y revisa el `.env`.
+- Si el controlador carga pero no conecta, y el log de la app dice `refused a request from Origin https://lp.tudominio.com`, agrega `PUBLIC_URL=https://lp.tudominio.com` al `.env`.
 
 ## Uso
 
 1. **Celular o PC**: abre `https://lp.tudominio.com` e inicia sesión con Google.
 2. **Pantallas** → **Enlace para TV / Chromecast**: muestra un QR y un enlace `…/screen/display?…&key=…`.
-   - **App de Android / Google TV**: pega el enlace en el campo *Servidor* (o tipéalo).
+   - **App de Android / Google TV**: escribe el enlace en el campo *Servidor*. Tiene unos 135 caracteres: con el control remoto es tedioso. Lo más práctico es usar el teclado del celular a través de la app de control remoto de Google TV, que permite escribir (y normalmente pegar) en los campos de texto de la TV. Una vez guardado, la app lo recuerda.
+     *Pendiente:* emparejar con un código corto (la TV muestra 6 dígitos y tú los apruebas desde el celular) evitaría escribir el enlace.
    - **Navegador del proyector o de una PC**: abre el enlace.
    - **Botón Cast** (Chrome de escritorio) y **Segunda pantalla**: usan la llave automáticamente.
 3. **Revocar todos los enlaces** desconecta todas las pantallas al instante. Después hay que volver a emparejarlas.
@@ -149,8 +154,8 @@ Esto no se pudo probar contra Cloudflare real durante el desarrollo; el flujo se
 
 1. [ ] Los cuatro `curl` del paso 6 devuelven lo esperado.
 2. [ ] El login con Google en el celular funciona y vuelve a la app.
-3. [ ] La app de Android TV con el enlace para TV muestra la escena y una foto.
-4. [ ] **Cast** desde Chrome de escritorio a un Chromecast o Google TV muestra la escena (era el motivo de este cambio).
+3. [ ] **Cast** desde Chrome de escritorio a un Chromecast o Google TV muestra la escena (era el motivo de este cambio).
+4. [ ] La app de Android TV con el enlace para TV muestra la escena y una foto.
 5. [ ] Segunda pantalla y "Abrir pantalla aquí" funcionan.
 6. [ ] *Revocar todos los enlaces* corta la TV y pide un enlace nuevo.
 7. [ ] Al vencer la sesión, el controlador vuelve al login de Google sin quedar en un bucle.
@@ -166,7 +171,9 @@ Publish your local Life Projector at `https://lp.example.com` with a valid certi
 
 Order: login methods (Google, optional one-time PIN) → Access app for `lp.example.com` (empty path, Allow your emails, copy the AUD tag) → Access app for `lp.example.com/screen/*` with a **Bypass** policy → tunnel and route (`http://life-projector:8080`) → `.env` (`TUNNEL_TOKEN`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, `MAX_UPLOAD_MB=100`) → `docker compose --profile tunnel up -d --build` → verify with the `curl` commands above.
 
-With both `CF_ACCESS_*` variables set, the app rejects any request without a valid Access token (paired screens excepted), so a hostname published without Access fails closed. Plain LAN access to the controller ends.
+With both `CF_ACCESS_*` variables set, the app rejects any request without a valid Access token (paired screens excepted), so a hostname published without Access fails closed. It also refuses changes and WebSocket connections from a foreign `Origin`. Plain LAN access to the controller ends. The variables are **mandatory** once the `screen/*` Bypass rule exists: without them `/screen` answers 404, and setting only one stops the server from starting.
+
+Entering a pairing link on Android TV means typing about 135 characters; the Google TV phone-remote keyboard helps. Short-code pairing is a planned follow-up.
 
 One machine can publish many apps through one tunnel: one published route per hostname, each with its own Access application. For several apps, run the standalone tunnel in `deploy/cloudflared/`.
 

@@ -34,6 +34,12 @@ const cfg = {
   accessAud: process.env.CF_ACCESS_AUD || '',
 };
 
+// Half-configured Access would leave /screen reachable with no protection: refuse to start.
+if (!!cfg.accessTeam !== !!cfg.accessAud) {
+  console.error('[access] Set BOTH CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD, or neither. Refusing to start.');
+  process.exit(1);
+}
+
 const store = new Store(cfg.dataDir);
 const hub = new Hub(store, cfg);
 const access = cfg.accessTeam && cfg.accessAud ? new AccessVerifier({ teamDomain: cfg.accessTeam, aud: cfg.accessAud }) : null;
@@ -59,13 +65,29 @@ async function identify(req) {
 // Screens enter through /screen/… — the one path Cloudflare Access is told to let through —
 // and the app serves it exactly like the root. What a caller may do is decided by identify(),
 // never by the path.
+// /screen exists ONLY while Access is enforced: if the Bypass rule for screen/* exists in
+// Cloudflare but enforcement is off (variables unset), /screen must not become a public copy of
+// the whole app, so it answers 404.
 const SCREEN_PREFIX = '/screen';
+const isScreenPath = (url) => url === SCREEN_PREFIX || url.startsWith(`${SCREEN_PREFIX}/`) || url.startsWith(`${SCREEN_PREFIX}?`);
 function stripScreenPrefix(url) {
-  if (url === SCREEN_PREFIX || url.startsWith(`${SCREEN_PREFIX}/`) || url.startsWith(`${SCREEN_PREFIX}?`)) {
-    const rest = url.slice(SCREEN_PREFIX.length);
-    return rest.startsWith('/') ? rest : `/${rest}`;
-  }
-  return url;
+  if (!isScreenPath(url)) return url;
+  const rest = url.slice(SCREEN_PREFIX.length);
+  return rest.startsWith('/') ? rest : `/${rest}`;
+}
+
+// Logins are cookies now, so another website must not be able to use them: requests that change
+// something, and WebSocket upgrades, must come from our own origin (a missing Origin = not a browser).
+const publicHost = (() => { try { return process.env.PUBLIC_URL ? new URL(process.env.PUBLIC_URL).host : null; } catch { return null; } })();
+function originAllowed(req) {
+  if (!access) return true;
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  let host;
+  try { host = new URL(origin).host; } catch { return false; }
+  if ([req.headers.host, req.headers['x-forwarded-host'], publicHost].includes(host)) return true;
+  console.warn(`[access] refused a request from Origin ${origin} (Host ${req.headers.host}). If that is your own hostname, set PUBLIC_URL=${origin}`);
+  return false;
 }
 
 // ---------- helpers ----------
@@ -88,12 +110,16 @@ const asyncRoute = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next
 
 // ---------- identity & static ----------
 app.use((req, res, next) => {
-  req.url = stripScreenPrefix(req.url);
+  if (isScreenPath(req.url)) {
+    if (!access) return res.status(404).json({ error: 'not found' });
+    req.url = stripScreenPrefix(req.url);
+  }
   res.set('X-Content-Type-Options', 'nosniff');
   res.set('Referrer-Policy', 'no-referrer');
   next();
 });
 app.use(asyncRoute(async (req, res, next) => {
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !originAllowed(req)) return res.status(403).json({ error: 'origin not allowed' });
   req.who = await identify(req);
   next();
 }));
@@ -146,7 +172,7 @@ app.get('/api/qr', allow('user', 'display'), asyncRoute(async (req, res) => {
 app.use('/api', allow('user'), requireToken);
 
 // Display keys (Cloudflare Access mode): minted by a signed-in user for a TV / Chromecast / projector.
-app.post('/api/display-keys', (req, res) => res.json({ key: displayKeys.issue(req.who.email || '') }));
+app.post('/api/display-keys', (req, res) => res.json({ key: displayKeys.issue() }));
 app.post('/api/display-keys/revoke', (req, res) => {
   if (!displayKeys.revokeAll()) return res.status(409).json({ error: 'LP_DISPLAY_SECRET is set; change it to revoke keys' });
   hub.disconnectDisplays();
@@ -246,8 +272,13 @@ hub.attach(wssHttp);
 
 function bindUpgrade(server) {
   server.on('upgrade', (req, socket, head) => {
+    if (isScreenPath(req.url) && !access) return socket.destroy();
     const url = stripScreenPrefix(req.url);
     if (!url.startsWith('/ws')) return socket.destroy();
+    if (!originAllowed(req)) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
     // WebSocket upgrades bypass Express, so the same identity check runs here.
     identify(req).then((who) => {
       if (who.role === 'none') {

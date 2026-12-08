@@ -41,8 +41,9 @@ export class DisplayKeys {
     return crypto.createHmac('sha256', this.secret).update(body).digest('base64url');
   }
 
-  issue(by = '') {
-    const body = Buffer.from(JSON.stringify({ v: 1, exp: this.now() + this.ttl, by: String(by).slice(0, 120) })).toString('base64url');
+  // No user data in the key: it ends up in links people pass around, and shorter is easier to type on a TV.
+  issue() {
+    const body = Buffer.from(JSON.stringify({ v: 1, exp: this.now() + this.ttl })).toString('base64url');
     return `${body}.${this.#sign(body)}`;
   }
 
