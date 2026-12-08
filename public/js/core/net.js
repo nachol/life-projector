@@ -1,10 +1,13 @@
 // WebSocket client with automatic reconnection.
 import { BASE } from './base.js';
+import { getSpace } from './space.js';
 
 export class Connection extends EventTarget {
-  constructor(hello) {
+  /** @param {Function} hello  @param {{ params?: () => Record<string,string> }} [opts] extra query params for the URL */
+  constructor(hello, { params } = {}) {
     super();
     this.hello = hello;
+    this.params = params;
     this.ws = null;
     this.connected = false;
     this.retry = 0;
@@ -15,7 +18,8 @@ export class Connection extends EventTarget {
 
   url() {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    return `${proto}//${location.host}${BASE}/ws`;
+    const q = new URLSearchParams(Object.entries(this.params?.() || {}).filter(([, v]) => v)).toString();
+    return `${proto}//${location.host}${BASE}/ws${q ? `?${q}` : ''}`;
   }
 
   connect() {
@@ -62,6 +66,7 @@ export async function api(path, opts = {}) {
   const headers = { ...(opts.headers || {}) };
   const token = localStorage.getItem('lp.token');
   if (token) headers['x-access-token'] = token;
+  if (getSpace()) headers['x-lp-space'] = getSpace();
   if (opts.json !== undefined) { headers['content-type'] = 'application/json'; opts.body = JSON.stringify(opts.json); }
   // redirect: 'manual' — behind Cloudflare Access an expired session answers with a redirect to
   // the login page, which fetch can't follow cross-origin. Seeing it means "log in again".

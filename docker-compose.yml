@@ -29,6 +29,11 @@ services:
       # Ends plain LAN access to the controller. Only one set = the server refuses to start.
       CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
       CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
+      # Spaces (Access mode): who owns the data that existed before spaces, who shares it,
+      # and who may list / delete spaces (metadata only). Emails, comma-separated.
+      LP_LEGACY_OWNER: ${LP_LEGACY_OWNER:-}
+      LP_LEGACY_MEMBERS: ${LP_LEGACY_MEMBERS:-}
+      LP_ADMIN_EMAILS: ${LP_ADMIN_EMAILS:-}
       MDNS: "false"     # mDNS needs host networking, see docker-compose.host.yml
 
   # Cloudflare Tunnel connector. Only starts with --profile tunnel.

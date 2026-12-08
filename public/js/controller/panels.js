@@ -7,6 +7,7 @@ import {
 } from '../core/catalog.js';
 import { thumb } from './thumbs.js';
 import { api } from '../core/net.js';
+import { getSpace } from '../core/space.js';
 
 const L = (v) => localized(v, lang);
 
@@ -18,7 +19,7 @@ export function renderPanel(app, body) {
     body.append(h('p', { class: 'muted' }, t('select_display')));
     return;
   }
-  const fn = { scenes, effect, surfaces, masks, optics, audio, playlist }[app.tab] || scenes;
+  const fn = { scenes, effect, surfaces, masks, optics, audio, playlist, space: spacePanel }[app.tab] || scenes;
   body.append(...[fn(app)].flat());
 }
 
@@ -354,6 +355,7 @@ function uploadWithProgress(file, onProgress, maxMB) {
     xhr.setRequestHeader('x-filename', encodeURIComponent(file.name));
     const token = localStorage.getItem('lp.token');
     if (token) xhr.setRequestHeader('x-access-token', token);
+    if (getSpace()) xhr.setRequestHeader('x-lp-space', getSpace());
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () => {
       if (xhr.status < 300) return resolve(JSON.parse(xhr.responseText));
@@ -593,4 +595,77 @@ function playlist(app) {
       h('span', { class: 'name' }, L(sc.name)),
       sc.builtIn ? h('span', { class: 'meta' }, '★') : null))),
   ];
+}
+
+// ---------------------------------------------------------------- space (members, admin)
+function spacePanel(app) {
+  const sp = app.spaces;
+  if (!sp) return h('p', { class: 'muted' }, '—');
+  const cur = sp.spaces.find((s) => s.id === getSpace()) || sp.spaces[0];
+  const out = [h('div', { class: 'hint' }, t('space_help'))];
+  if (!cur) return out;
+  const isOwner = cur.role === 'owner';
+  out.push(h('h3', {}, t('space_current')));
+  if (isOwner) {
+    const name = h('input', { type: 'text', value: cur.name, maxLength: 60 });
+    name.addEventListener('change', async () => {
+      try { await api(`/api/spaces/${cur.id}`, { method: 'PATCH', json: { name: name.value } }); app.refreshSpaces(); } catch (e) { toast(`${t('error')}: ${e.message}`); }
+    });
+    out.push(h('div', { class: 'row' }, h('div', { class: 'grow' }, name)));
+    out.push(h('h3', {}, t('space_members')));
+    out.push(h('div', { class: 'list' },
+      h('div', { class: 'item' }, h('span', { class: 'name' }, cur.owner), h('span', { class: 'meta' }, t('space_owner'))),
+      (cur.members || []).map((m) => h('div', { class: 'item' },
+        h('span', { class: 'name' }, m),
+        h('button', {
+          type: 'button', class: 'mini', title: t('delete'), onclick: async () => {
+            if (!confirm(t('space_remove_confirm', { email: m }))) return;
+            try { await api(`/api/spaces/${cur.id}/members/${encodeURIComponent(m)}`, { method: 'DELETE' }); app.refreshSpaces(); } catch (e) { toast(`${t('error')}: ${e.message}`); }
+          },
+        }, '🗑')))));
+    const email = h('input', { type: 'email', placeholder: 'email@ejemplo.com' });
+    out.push(
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, email), h('button', {
+        type: 'button', class: 'btn primary', onclick: async () => {
+          try {
+            await api(`/api/spaces/${cur.id}/members`, { method: 'POST', json: { email: email.value } });
+            email.value = '';
+            toast(t('saved'));
+            app.refreshSpaces();
+          } catch (e) { toast(`${t('error')}: ${e.message}`, 4000); }
+        },
+      }, t('space_invite'))),
+      h('p', { class: 'muted small' }, t('space_invite_note')),
+    );
+  } else {
+    out.push(h('p', {}, `${cur.name} · ${t('space_shared_by', { email: cur.owner })}`));
+  }
+  const others = sp.spaces.filter((s) => s.id !== cur.id);
+  if (others.length) {
+    out.push(h('h3', {}, t('space_others')));
+    out.push(h('div', { class: 'list' }, others.map((s) => h('div', { class: 'item' },
+      h('span', { class: 'name' }, s.name), h('span', { class: 'meta' }, s.role === 'owner' ? t('space_owner') : t('space_shared')),
+      h('button', { type: 'button', class: 'btn small', onclick: () => app.switchSpace(s.id) }, t('space_open'))))));
+  }
+  if (sp.admin) {
+    out.push(h('h3', {}, t('space_admin')), h('p', { class: 'muted small' }, t('space_admin_help')));
+    if (!app.adminSpaces) {
+      out.push(h('button', {
+        type: 'button', class: 'btn small', onclick: async () => {
+          try { app.adminSpaces = await api('/api/admin/spaces'); app.renderPanels(); } catch (e) { toast(`${t('error')}: ${e.message}`); }
+        },
+      }, t('space_admin_load')));
+    } else {
+      out.push(h('div', { class: 'list' }, app.adminSpaces.map((s) => h('div', { class: 'item' },
+        h('span', { class: 'name' }, `${s.name} — ${s.owner || '—'}`),
+        h('span', { class: 'meta' }, `${s.members.length} ${t('space_members').toLowerCase()} · ${s.displays} ${t('displays').toLowerCase()} · ${(s.bytes / 1048576).toFixed(1)} MB`),
+        s.id === 'main' ? null : h('button', {
+          type: 'button', class: 'mini', title: t('delete'), onclick: async () => {
+            if (!confirm(t('space_delete_confirm', { name: s.name }))) return;
+            try { await api(`/api/admin/spaces/${s.id}`, { method: 'DELETE' }); app.adminSpaces = null; app.refreshSpaces(); } catch (e) { toast(`${t('error')}: ${e.message}`); }
+          },
+        }, '🗑')))));
+    }
+  }
+  return out;
 }
