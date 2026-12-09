@@ -7,13 +7,15 @@
 // skip the usual hue/intensity post-step (it would compound every frame); they apply it to what
 // they draw new instead, and fade the old frame with feedbackFade().
 
+import { SCENE_GLSL } from './scenes-glsl.js';
+
 export const COMMON = `#version 300 es
 #define LP_FEEDBACK 0
 precision highp float;
 in vec2 vUv;
 out vec4 outColor;
 uniform float uTime, uIntensity, uScale, uP1, uP2, uHue, uAudioReact, uDeltaTime;
-uniform sampler2D uAudioTex, uFeedback;
+uniform sampler2D uAudioTex, uFeedback, uStatic;
 uniform vec2 uRes;
 uniform vec3 uC1, uC2, uC3;
 uniform vec4 uAudio;
@@ -58,6 +60,8 @@ vec3 feedback(vec2 uv) {
 }
 // keep = how much survives per frame at 60 fps; the floor lets dim trails really reach black.
 vec3 feedbackFade(vec3 c, float keep) { return max(c * pow(keep, uDeltaTime * 60.) - 1. / 255., 0.); }
+// The cached still layer of an effect that defines sceneStatic() (see STATIC_MAIN below).
+vec4 staticLayer(vec2 uv) { return texture(uStatic, uv); }
 mat2 lpRot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
 `;
 
@@ -74,6 +78,20 @@ void main() {
   outColor = vec4(max(col, 0.), 1.);
 #endif
 }`;
+
+// An effect may also define vec4 sceneStatic(vec2 uv, vec2 p): the expensive part that never
+// moves (terrain, walls). The renderer draws it once per size/parameter change, in strips spread
+// over several frames, and effect() reads it back with staticLayer(uv).
+const STATIC_MAIN = `
+void main() {
+  float aspect = uRes.x / max(uRes.y, 1.);
+  vec2 p = (vUv - 0.5) * vec2(aspect, 1.) * 2. / max(uScale, 0.05);
+  outColor = sceneStatic(vUv, p);
+}`;
+export const usesStatic = (src) => /\bsceneStatic\s*\(/.test(String(src || ''));
+export function staticFragmentSource(src) {
+  return COMMON + String(src) + '\n' + STATIC_MAIN;
+}
 
 /** Effects that read their previous frame (built-in or custom) call feedback(). */
 export const usesFeedback = (src) => /\bfeedback\s*\(/.test(String(src || ''));
@@ -562,6 +580,9 @@ vec3 effect(vec2 uv, vec2 p, float t) {
   }
   return max(prev, hueShift(min(ink, vec3(1.)), uHue) * uIntensity);
 }`,
+
+  // scenery: realistic landscapes, see scenes-glsl.js
+  ...SCENE_GLSL,
 
   testbars: `
 vec3 effect(vec2 uv, vec2 p, float t) {

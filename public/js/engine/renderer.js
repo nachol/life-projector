@@ -7,7 +7,7 @@
 //  3. The final pass warps the scene through the global keystone, applies protection
 //     masks, edge blending, colour correction, flips and master fades.
 import { Program, Target, FULLSCREEN_VS, createFullscreenTriangle, hexToRgb } from './gl.js';
-import { effectFragmentSource, usesFeedback, MEDIA_FS, ART_FS, EFFECT_GLSL, customFragmentSource, parseShaderErrors, hashString } from './effects-glsl.js';
+import { effectFragmentSource, usesFeedback, usesStatic, staticFragmentSource, MEDIA_FS, ART_FS, EFFECT_GLSL, customFragmentSource, parseShaderErrors, hashString } from './effects-glsl.js';
 import { ParticleSystem } from './particles.js';
 import { squareToQuad, invert3, toGL } from '../core/homography.js';
 import { withBase } from '../core/base.js';
@@ -114,7 +114,10 @@ void main() { o = uColor; }`;
 const FIT = { cover: 0, contain: 1, stretch: 2 };
 // Audio texture for the visualizer effects: row 0 spectrum, row 1 falling peak caps, row 2 waveform.
 const SPEC_N = 32, WAVE_N = 64, AUDIO_TEX_W = 64, AUDIO_TEX_H = 4;
-const AUDIO_UNIT = 4, FEEDBACK_UNIT = 5;
+const AUDIO_UNIT = 4, FEEDBACK_UNIT = 5, STATIC_UNIT = 6;
+// Pixels of a still layer drawn per frame: a full-HD layer completes in ~10 frames, and no single
+// draw is long enough to stall a TV's GPU.
+const STATIC_BUDGET = 220000;
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 export class Renderer {
@@ -278,8 +281,74 @@ export class Renderer {
 
   /** Compile every effect up-front (used by tests and the thumbnail generator). */
   compileAll() {
-    for (const id of Object.keys(EFFECT_GLSL)) this.effectProgram(id);
+    for (const id of Object.keys(EFFECT_GLSL)) {
+      this.effectProgram(id);
+      if (usesStatic(EFFECT_GLSL[id])) this.#staticProgram(EFFECT_GLSL[id]);
+    }
     return [...this.errors];
+  }
+
+  #staticProgram(src) {
+    const key = `static:${hashString(String(src))}`;
+    if (this.effectProgs.has(key)) return this.effectProgs.get(key);
+    let p = null;
+    try {
+      p = new Program(this.gl, FULLSCREEN_VS, staticFragmentSource(src), null, key, { quiet: true });
+    } catch (e) {
+      console.error(e);
+      this.errors.add(`${key}: ${e.message}`);
+    }
+    this.effectProgs.set(key, p);
+    return p;
+  }
+
+  #disposeStatic(rt) {
+    if (!rt.stat) return;
+    rt.stat.ready?.dispose();
+    rt.stat.pending?.dispose();
+    rt.stat = null;
+  }
+
+  /**
+   * Keep an effect's still layer up to date. A new size or parameter set starts a fresh render
+   * into a spare target, a few strips per frame; until it is done the previous layer (or a quick
+   * quarter-resolution one) stays on screen.
+   */
+  #updateStatic(rt, src, setUniforms) {
+    const gl = this.gl;
+    const prog = this.#staticProgram(src);
+    if (!prog) return;
+    const w = rt.bg.w, h = rt.bg.h;
+    const st = (rt.stat ||= { ready: null, pending: null, key: null, row: h });
+    const key = `${hashString(String(src))}|${w}x${h}|${setUniforms.key}`;
+    const draw = (target, y0, y1) => {
+      target.bind();
+      prog.use();
+      setUniforms(prog, target.w, target.h);
+      if (y0 !== undefined) {
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(0, y0, target.w, y1 - y0);
+      }
+      this.tri.draw();
+      gl.disable(gl.SCISSOR_TEST);
+    };
+    if (st.key !== key) {
+      st.key = key;
+      st.row = 0;
+      if (!st.pending) st.pending = new Target(gl, w, h);
+      else st.pending.resize(w, h);
+      if (!st.ready) {
+        st.ready = new Target(gl, Math.max(16, Math.round(w / 4)), Math.max(16, Math.round(h / 4)));
+        draw(st.ready);
+      }
+    }
+    if (st.row < h) {
+      const rows = Math.max(8, Math.floor(STATIC_BUDGET / w));
+      const y1 = Math.min(h, st.row + rows);
+      draw(st.pending, st.row, y1);
+      st.row = y1;
+      if (st.row >= h) [st.ready, st.pending] = [st.pending, st.ready];
+    }
   }
 
   setState(state) {
@@ -387,6 +456,7 @@ export class Renderer {
   #disposeRuntime(rt) {
     rt.bg.dispose();
     rt.prev?.dispose();
+    this.#disposeStatic(rt);
     rt.fx?.dispose();
     rt.ps?.dispose();
     this.#pruneMedia(rt, new Set());
@@ -626,7 +696,18 @@ export class Renderer {
         const prog = s.effect === 'custom' ? this.#customProgram(s, rt) : this.effectProgram(s.effect);
         // Feedback effects read their own previous frame: draw into the spare target while
         // sampling the last one, then swap so the compose step sees the new frame.
-        const wantsFb = usesFeedback(s.effect === 'custom' ? s.custom?.glsl : EFFECT_GLSL[s.effect]);
+        const src = s.effect === 'custom' ? s.custom?.glsl : EFFECT_GLSL[s.effect];
+        const wantsFb = usesFeedback(src);
+        const setUniforms = (pr, w, h) => pr
+          .i('uAudioTex', AUDIO_UNIT).i('uFeedback', FEEDBACK_UNIT).i('uStatic', STATIC_UNIT).f('uDeltaTime', dt)
+          .f('uTime', rt.time).v2('uRes', w, h)
+          .f('uIntensity', prm.intensity ?? 1).f('uScale', prm.scale ?? 1).f('uHue', prm.hue || 0)
+          .f('uP1', prm.p1 ?? 0.5).f('uP2', prm.p2 ?? 0.5).f('uAudioReact', prm.audio ?? 0.5)
+          .v3('uC1', colors[0]).v3('uC2', colors[1]).v3('uC3', colors[2]).v4('uAudio', audio);
+        // The still layer only depends on what can change its picture, never on time.
+        setUniforms.key = [prm.p1, prm.p2, prm.scale, colors.flat().map((c) => c.toFixed(3)).join(',')].join('|');
+        if (usesStatic(src) && prog) this.#updateStatic(rt, src, setUniforms);
+        else this.#disposeStatic(rt);
         const fbKey = wantsFb ? `${s.effect}:${s.custom?.id || ''}` : null;
         if (wantsFb) {
           if (!rt.prev) rt.prev = new Target(gl, rt.bg.w, rt.bg.h);
@@ -639,18 +720,19 @@ export class Renderer {
           rt.bg.bind();
         }
         rt.fbKey = fbKey;
+        if (wantsFb) rt.prev.bind(); else rt.bg.bind(); // the still layer may have bound its own target
         gl.activeTexture(gl.TEXTURE0 + AUDIO_UNIT);
         gl.bindTexture(gl.TEXTURE_2D, this.audioTex);
+        gl.activeTexture(gl.TEXTURE0 + STATIC_UNIT);
+        gl.bindTexture(gl.TEXTURE_2D, rt.stat?.ready?.tex || null);
         gl.activeTexture(gl.TEXTURE0);
         if (prog) {
-          prog.use()
-            .i('uAudioTex', AUDIO_UNIT).i('uFeedback', FEEDBACK_UNIT).f('uDeltaTime', dt)
-            .f('uTime', rt.time).v2('uRes', rt.bg.w, rt.bg.h)
-            .f('uIntensity', prm.intensity ?? 1).f('uScale', prm.scale ?? 1).f('uHue', prm.hue || 0)
-            .f('uP1', prm.p1 ?? 0.5).f('uP2', prm.p2 ?? 0.5).f('uAudioReact', prm.audio ?? 0.5)
-            .v3('uC1', colors[0]).v3('uC2', colors[1]).v3('uC3', colors[2]).v4('uAudio', audio);
+          setUniforms(prog.use(), rt.bg.w, rt.bg.h);
           this.tri.draw();
         }
+        gl.activeTexture(gl.TEXTURE0 + STATIC_UNIT);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        gl.activeTexture(gl.TEXTURE0);
         if (wantsFb) {
           gl.activeTexture(gl.TEXTURE0 + FEEDBACK_UNIT);
           gl.bindTexture(gl.TEXTURE_2D, null); // never leave a render target bound as a texture

@@ -158,6 +158,11 @@ failures back in their `stats` message (`shaderErrors`) and keep rendering the l
    validates the array sizes); in BPM mode or with no audio it is synthesised so the screen never
    goes black. An effect that calls `feedback(uv)` gets its own previous frame: the renderer keeps
    a second target per surface and ping-pongs them, and skips the hue/intensity post-step for it.
+   Effects with a heavy part that never moves (the ray-marched terrain of the landscapes in
+   `engine/scenes-glsl.js`) define `vec4 sceneStatic(vec2 uv, vec2 p)`: the renderer draws it once
+   into a cached texture, in horizontal strips over a few frames (a quarter-resolution pass shows
+   first), redraws it only when the size or a parameter changes, and `effect()` reads it back with
+   `staticLayer(uv)`. Its alpha is free for the effect to use as a mask (sky, water, depth...).
 2. Add metadata in `public/js/core/catalog.js` (`EFFECTS`): names (es/en), category, palette, labels for p1/p2.
 3. `npm test` checks the two lists match. The thumbnail is generated automatically the first time the controller loads.
 
