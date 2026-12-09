@@ -7,13 +7,15 @@
 // skip the usual hue/intensity post-step (it would compound every frame); they apply it to what
 // they draw new instead, and fade the old frame with feedbackFade().
 
+import { SCENE_GLSL } from './scenes-glsl.js';
+
 export const COMMON = `#version 300 es
 #define LP_FEEDBACK 0
 precision highp float;
 in vec2 vUv;
 out vec4 outColor;
 uniform float uTime, uIntensity, uScale, uP1, uP2, uHue, uAudioReact, uDeltaTime;
-uniform sampler2D uAudioTex, uFeedback;
+uniform sampler2D uAudioTex, uFeedback, uStatic;
 uniform vec2 uRes;
 uniform vec3 uC1, uC2, uC3;
 uniform vec4 uAudio;
@@ -58,6 +60,8 @@ vec3 feedback(vec2 uv) {
 }
 // keep = how much survives per frame at 60 fps; the floor lets dim trails really reach black.
 vec3 feedbackFade(vec3 c, float keep) { return max(c * pow(keep, uDeltaTime * 60.) - 1. / 255., 0.); }
+// The cached still layer of an effect that defines sceneStatic() (see STATIC_MAIN below).
+vec4 staticLayer(vec2 uv) { return texture(uStatic, uv); }
 mat2 lpRot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
 `;
 
@@ -74,6 +78,20 @@ void main() {
   outColor = vec4(max(col, 0.), 1.);
 #endif
 }`;
+
+// An effect may also define vec4 sceneStatic(vec2 uv, vec2 p): the expensive part that never
+// moves (terrain, walls). The renderer draws it once per size/parameter change, in strips spread
+// over several frames, and effect() reads it back with staticLayer(uv).
+const STATIC_MAIN = `
+void main() {
+  float aspect = uRes.x / max(uRes.y, 1.);
+  vec2 p = (vUv - 0.5) * vec2(aspect, 1.) * 2. / max(uScale, 0.05);
+  outColor = sceneStatic(vUv, p);
+}`;
+export const usesStatic = (src) => /\bsceneStatic\s*\(/.test(String(src || ''));
+export function staticFragmentSource(src) {
+  return COMMON + String(src) + '\n' + STATIC_MAIN;
+}
 
 /** Effects that read their previous frame (built-in or custom) call feedback(). */
 export const usesFeedback = (src) => /\bfeedback\s*\(/.test(String(src || ''));
@@ -563,403 +581,8 @@ vec3 effect(vec2 uv, vec2 p, float t) {
   return max(prev, hueShift(min(ink, vec3(1.)), uHue) * uIntensity);
 }`,
 
-  // ---------- scenery: calm, epic landscapes (procedural, animated) ----------
-  mountainlake: `
-// Peaks: sharpened ridged noise. Shading uses the broad slope (no high-frequency stripes) plus
-// diagonal 2D gullies and a ragged snow line, so faces read as rock and snow, not columns.
-float mtProfile(float x, float seed, float freq, int oct) {
-  float h = 0., a = 1., f = freq, n = 0.;
-  for (int i = 0; i < 6; i++) {
-    if (i >= oct) break;
-    h += a * pow(1. - abs(noise(vec2(x * f, seed + float(i) * 7.3)) * 2. - 1.), 2.);
-    n += a; a *= .45; f *= 2.2;
-  }
-  return h / n;
-}
-vec3 mtShade(vec2 s, float h, float slope, float sunSide, vec3 rockShadow, vec3 rockLit, vec3 snowShadow, vec3 snowLit) {
-  float depth = h - s.y;
-  float gully = fbm(vec2(s.x * 14. + depth * 9. * sign(slope), depth * 22.));
-  float lit = clamp(smoothstep(-.8, .8, slope * sunSide) + (gully - .5) * .9, 0., 1.);
-  float snow = smoothstep(.16, .06, depth + (gully - .5) * .12) + smoothstep(.62, .7, gully) * .5;
-  snow = clamp(snow, 0., 1.);
-  return mix(mix(rockShadow, rockLit, lit), mix(snowShadow, snowLit, lit), snow);
-}
-
-vec2 mlSun(float hor) { return vec2(-.42, hor + .14); }
-vec3 mlSky(vec2 s, float t, float hor) {
-  vec3 sky = mix(uC2, uC1, pow(smoothstep(hor - .02, 1., s.y), .6));
-  float d = length(s - mlSun(hor));
-  sky += uC3 * (exp(-d * 7.) * .55 + exp(-d * 30.) * .4) + uC3 * smoothstep(.042, .036, d);
-  float c = fbm(vec2(s.x * 1.6 + t * .012, s.y * 7.));
-  c = smoothstep(.62 - .3 * uP1, .9, c) * smoothstep(hor + .2, hor + .45, s.y);
-  vec3 cloud = mix(uC1 * .8 + .1, uC3, exp(-d * 2.5) * .8);
-  return mix(sky, cloud, c * .75);
-}
-float mlFar(float x) { return .44 * mtProfile(x + 3., 1., .55, 5) * (.55 + .45 * noise(vec2(x * .7, 4.))); }
-float mlNear(float x) { return .16 * mtProfile(x + 11., 2., 1.3, 4); }
-vec3 mlLand(vec2 s, float t, float hor) {
-  vec3 col;
-  vec3 haze = mix(uC2, uC1, .35);
-  float h1 = hor + mlFar(s.x);
-  if (s.y >= h1) col = mlSky(s, t, hor);
-  else {
-    float slope = (mlFar(s.x + .02) - mlFar(s.x - .02)) / .04;
-    vec3 m = mtShade(s, h1, slope, 1., vec3(.16, .19, .28), vec3(.5, .42, .42), vec3(.5, .58, .76), vec3(1., .93, .86));
-    col = mix(m, haze, .3 + .25 * smoothstep(h1 - .3, hor, s.y) * 0.);
-  }
-  float h2 = hor + mlNear(s.x) - .01;
-  if (s.y < h2) {
-    float slope = (mlNear(s.x + .02) - mlNear(s.x - .02)) / .04;
-    col = mix(mix(vec3(.06, .1, .11), vec3(.16, .2, .17), smoothstep(-.5, .5, slope)), haze, .25);
-  }
-  // pines along the shore
-  float k = 70., id = floor(s.x * k), fx = fract(s.x * k) - .5;
-  float top = hor + .012 + .04 * hash11(id) * (.4 + .6 * noise(vec2(s.x * 3., 9.)));
-  float w = .48 * (top - s.y) / (top - hor + .001);
-  w *= .7 + .3 * fract((top - s.y) * 160.);
-  if (s.y > hor && s.y < top && abs(fx) < w) col = vec3(.03, .06, .05);
-  if (s.y > hor && s.y < hor + .006) col = vec3(.03, .05, .05);
-  col = mix(col, haze * 1.05, exp(-(s.y - hor) * 30.) * .4);     // mist on the water line
-  return col;
-}
-vec3 effect(vec2 uv, vec2 p, float t) {
-  float aspect = uRes.x / uRes.y;
-  vec2 s = vec2((uv.x - .5) * aspect, uv.y);
-  float hor = .36;
-  if (s.y >= hor) return mlLand(s, t, hor);
-  float depth = hor - s.y;
-  float waves = .3 + uP2;
-  float rip = (noise(vec2(s.x * 9. / (depth + .05), 1. / (depth + .015) + t * .6)) - .5) * .02 * waves * (depth * 2.5 + .15);
-  vec2 r = vec2(s.x + rip * .4, hor + depth + rip);
-  vec3 col = mlLand(r, t, hor) * vec3(.62, .7, .78);
-  col = mix(col, uC1 * .35, smoothstep(0., .35, depth) * .5);
-  float sx = mlSun(hor).x;
-  float g = exp(-abs(s.x - sx + rip) / (.02 + depth * .25)) * smoothstep(.55, .75, noise(vec2(s.x * 70., s.y * 260. + t * 1.5)));
-  col += uC3 * g * .9 * (1. - smoothstep(.0, .35, depth) * .6);
-  return col;
-}`,
-
-  campfire: `
-float cfPine(vec2 s, float k, float base, float hmax, float seed) {
-  float id = floor(s.x * k), fx = fract(s.x * k) - .5;
-  float top = base + hmax * (.4 + .6 * hash11(id + seed));
-  float w = .5 * (top - s.y) / (top - base + .001) * (.72 + .28 * fract((top - s.y) * 110.));
-  return step(s.y, top) * step(abs(fx), w);
-}
-vec3 cfFire(float h) {
-  return h < .35 ? mix(vec3(.3, .02, 0.), vec3(.95, .25, .02), h / .35)
-       : h < .7 ? mix(vec3(.95, .25, .02), vec3(1., .66, .15), (h - .35) / .35)
-       : mix(vec3(1., .66, .15), vec3(1., .95, .75), clamp((h - .7) / .4, 0., 1.));
-}
-vec3 effect(vec2 uv, vec2 p, float t) {
-  float aspect = uRes.x / uRes.y;
-  vec2 s = vec2((uv.x - .5) * aspect, uv.y);
-  float flick = .85 + .15 * noise(vec2(t * 7., 1.)) + .12 * noise(vec2(t * 17., 3.)) + .25 * bass();
-  // night sky with twinkling stars and a faint milky band
-  vec3 col = mix(vec3(.01, .015, .05), vec3(.04, .07, .16), pow(uv.y, .7));
-  vec2 cell = floor(s * 110.), f = fract(s * 110.) - .5;
-  float hs = hash21(cell);
-  float star = step(.982, hs) * smoothstep(.16, 0., length(f - (hash22(cell) - .5) * .6)) * (.55 + .45 * sin(t * 2.5 + hs * 60.));
-  col += vec3(.9, .92, 1.) * star * smoothstep(.38, .6, uv.y);
-  col += vec3(.18, .16, .25) * smoothstep(.62, 1., fbm(vec2(s.x * 2. + s.y * 1.5, s.y * 3.))) * smoothstep(.45, .9, uv.y) * .6;
-  // dark hills and forest behind
-  float hill = .34 + .05 * noise(vec2(s.x * 1.5, 4.));
-  if (s.y < hill || cfPine(s, 26., hill - .01, .13, 0.) > 0.) col = vec3(.012, .02, .03);
-  if (cfPine(s + vec2(.37, 0.), 14., hill - .05, .2, 7.) > 0.) col = vec3(.006, .01, .015);
-  // ground, lit by the fire
-  vec2 fp = vec2(0., .2);
-  float ground = .27 + .015 * sin(s.x * 2.3);
-  if (s.y < ground) col = vec3(.05, .035, .028) * (.6 + .5 * noise(s * vec2(40., 80.)));
-  float glow = exp(-length((s - fp) * vec2(1., 2.4)) * 2.6) * flick;
-  col += vec3(1., .42, .12) * glow * (s.y < ground ? .9 : .22);
-  // stones around the fire
-  bool stoneZone = abs(s.x - fp.x) < .26 && abs(s.y - fp.y) < .07;
-  for (int i = 0; i < 7; i++) {
-    if (!stoneZone) break;
-    float fi = float(i), a = fi / 7. * TAU;
-    vec2 c = fp + vec2(cos(a) * .2, sin(a) * .035 - .01);
-    float d = length((s - c) * vec2(1., 1.8)) - .028 - .008 * hash11(fi);
-    if (d < 0. && sin(a) < .3) col = vec3(.1, .09, .085) * (.5 + .9 * glow) + vec3(.35, .15, .05) * smoothstep(.0, -.03, -(s.y - c.y)) * glow;
-  }
-  // logs
-  for (int i = 0; i < 2; i++) {
-    vec2 q = lpRot(i == 0 ? .32 : -.32) * (s - fp - vec2(0., .005));
-    float d = length(max(abs(q) - vec2(.13, .012), 0.)) - .012;
-    if (d < 0.) col = mix(vec3(.08, .045, .025), vec3(.85, .25, .03) * flick, smoothstep(.0, .02, q.y + .012) * .8);
-  }
-  // flames: three tongues of noisy fire (only evaluated in a box around the fire)
-  float size = .75 + .55 * uP1;
-  float heat = 0.;
-  bool nearFire = abs(s.x - fp.x) < .25 * size && s.y > fp.y - .03 && s.y < fp.y + .5 * size;
-  for (int i = 0; i < 3; i++) {
-    if (!nearFire) break;
-    float fi = float(i);
-    vec2 q = (s - fp - vec2((fi - 1.) * .035, .0)) / size;
-    float y = q.y;
-    float hgt = (.28 + .08 * sin(t * 3. + fi * 2.)) * (fi == 1. ? 1.2 : .8) * (.9 + .3 * bass());
-    float n = fbm(vec2(q.x * 7. + fi * 3., y * 5. - t * 3.2));
-    float wob = (n - .5) * .16 * (y * 3. + .15);
-    float width = .07 * (1. - smoothstep(-.02, hgt, y)) + .004;
-    float m = smoothstep(width, width * .2, abs(q.x + wob)) * smoothstep(-.03, .01, y) * smoothstep(hgt, hgt * .55, y + (n - .5) * .12);
-    heat = max(heat, m * (1.15 - y / hgt * .9));
-  }
-  if (heat > 0.) col = mix(col, cfFire(heat), clamp(heat * 1.6, 0., 1.)) + cfFire(heat) * heat * .25;
-  // rising embers
-  float sparks = 8. + 28. * uP2;
-  bool emberZone = abs(s.x - fp.x) < .3 && s.y > fp.y && s.y < fp.y + .75;
-  for (int i = 0; i < 36; i++) {
-    float fi = float(i);
-    if (fi >= sparks || !emberZone) break;
-    float hsh = hash11(fi * 3.7);
-    float life = fract(t * (.22 + .25 * hsh) + hsh * 9.);
-    vec2 ep = fp + vec2((hsh - .5) * .1 + sin(t * 2. + fi) * .05 * life, .04 + life * (.35 + .3 * hash11(fi)));
-    float b = exp(-length(s - ep) / .0035) * (1. - life) * (.6 + .4 * sin(t * 20. + fi));
-    col += vec3(1., .55, .18) * b * 1.4;
-  }
-  return col;
-}`,
-
-  palacewindow: `
-// distance inside a pointed (gothic) arch window: positive inside
-float pwWin(vec2 q, float hw, float bottom, float spring) {
-  float d = min(hw - abs(q.x), q.y - bottom);
-  if (q.y > spring) d = min(q.y - bottom, min(2. * hw - length(q - vec2(hw, spring)), 2. * hw - length(q - vec2(-hw, spring))));
-  return d;
-}
-vec3 pwOutside(vec2 v, float t) {
-  vec3 col = mix(vec3(.12, .18, .34), vec3(.02, .04, .12), smoothstep(-.1, .45, v.y));
-  vec2 moon = vec2(.09, .24);
-  float md = length(v - moon);
-  col += vec3(.6, .7, .9) * exp(-md * 9.) * .5 + vec3(1., .98, .9) * smoothstep(.035, .03, md);
-  vec2 cell = floor(v * 140.);
-  col += step(.988, hash21(cell)) * smoothstep(.0, .2, v.y) * .8 * (.6 + .4 * sin(t * 2. + hash21(cell) * 40.));
-  // snowy hills, far to near, lit by the moon
-  for (int i = 0; i < 3; i++) {
-    float fi = float(i);
-    float hh = -.05 - fi * .07 + .05 * sin(v.x * (2.5 + fi) + fi * 1.7) + .025 * noise(vec2(v.x * 5., fi));
-    // pines standing on this hill, drawn first so the hill in front can hide their feet
-    float k = 34. - fi * 7., id = floor(v.x * k), fx = fract(v.x * k) - .5;
-    float base = hh - .004, top = base + .028 + fi * .016 + .01 * hash11(id * 3.1);
-    float tw = .42 * (top - v.y) / (top - base) * (.75 + .25 * fract((top - v.y) * 140.));
-    bool pine = hash11(id * 1.7 + fi) > .5 && v.y > base && v.y < top && abs(fx) < tw;
-    if (pine) col = vec3(.02, .045, .07) + vec3(.05, .07, .1) * (1. - fi * .3);
-    if (v.y < hh) {
-      float shade = .55 + .45 * smoothstep(-.3, .3, cos(v.x * (2.5 + fi) + fi * 1.7));
-      col = mix(vec3(.38, .45, .62), vec3(.82, .87, .98), shade) * (.65 + fi * .17);
-      // a few warm cottage windows on the middle hill
-      if (i == 1) {
-        float cid = floor(v.x * 9.);
-        vec2 lp = vec2((cid + .5) / 9., hh - .03);
-        if (hash11(cid + 4.) > .55) col += vec3(1., .7, .3) * exp(-length(v - lp) / .004) * (.8 + .2 * sin(t * 3. + cid));
-      }
-    }
-  }
-  // falling snow in three depths
-  float amount = .25 + .75 * uP1;
-  for (int i = 0; i < 3; i++) {
-    float fi = float(i);
-    float sc = 14. + fi * 10.;
-    vec2 q = v * sc + vec2(sin(t * .4 + fi) * .8, t * (1.2 - fi * .25));
-    vec2 c = floor(q), f = fract(q) - .5;
-    vec2 o = (hash22(c + fi * 5.) - .5) * .7;
-    float r = (.07 - fi * .015);
-    col += vec3(.95) * smoothstep(r, r * .3, length(f - o)) * step(hash21(c + fi), amount) * (.9 - fi * .2);
-  }
-  return col;
-}
-vec3 effect(vec2 uv, vec2 p, float t) {
-  float aspect = uRes.x / uRes.y;
-  vec2 s = vec2((uv.x - .5) * aspect, uv.y - .5);
-  float hw = .2, bottom = -.33, spring = .02;
-  float dIn = pwWin(s, hw, bottom, spring);
-  float candle = .85 + .1 * noise(vec2(t * 6., 2.)) + .05 * noise(vec2(t * 15., 5.));
-  vec3 col;
-  if (dIn > 0.) {
-    col = pwOutside(s, t);
-    // leaded glass: thin diamond lattice and frost near the frame
-    vec2 g = s * 22.;
-    float lat = min(abs(fract(g.x + g.y) - .5), abs(fract(g.x - g.y) - .5));
-    col *= .82 + .18 * smoothstep(.0, .06, lat);
-    col = mix(col, vec3(.85, .9, 1.), smoothstep(.05, .0, dIn) * (.3 + .5 * fbm(s * 40.)));
-    // tracery: mullion, transom and a round oculus
-    float bar = min(abs(s.x), abs(s.y - spring));
-    if (s.y > spring + .1) bar = abs(length(s - vec2(0., spring + .19)) - .07);
-    if (bar < .007) col = vec3(.18, .15, .13) * (.6 + .4 * candle);
-  } else {
-    // stone wall: ashlar blocks, lit warm by a candle from below-left and cool by the moon near the window
-    vec2 b = s * vec2(8., 16.);
-    b.x += mod(floor(b.y), 2.) * .5;
-    vec2 fb = fract(b);
-    float mortar = smoothstep(.0, .05, min(min(fb.x, 1. - fb.x) * .5, min(fb.y, 1. - fb.y)));
-    vec3 stone = vec3(.36, .29, .23) * (.75 + .3 * noise(floor(b) * 3.1) + .15 * fbm(s * 30.));
-    col = stone * (.35 + .65 * mortar);
-    float warm = exp(-length(s - vec2(-.75, -.5)) * 1.6) * candle;
-    float cool = exp(-max(-dIn, 0.) * 9.);
-    col *= vec3(1., .6, .35) * warm * 1.4 + vec3(.25, .32, .5) * cool * .6 + .06;
-    // carved stone frame around the opening
-    if (dIn > -.035) col = vec3(.42, .38, .34) * (.45 + .55 * smoothstep(-.035, -.012, dIn)) * (vec3(.5, .55, .7) * .9 + .25 * candle);
-    // windowsill
-    if (abs(s.x) < hw + .07 && s.y < bottom && s.y > bottom - .035) col = vec3(.5, .46, .42) * (.55 + .45 * smoothstep(bottom - .035, bottom, s.y)) * (.6 + .3 * candle);
-  }
-  // velvet curtains, drawn open (P2), with soft folds
-  float open = hw + .06 + uP2 * .25;
-  float edge = open + .07 * smoothstep(.2, -.25, s.y) * (1. - smoothstep(-.25, -.45, s.y)) * 0. + .05 * sin(s.y * 4.);
-  if (abs(s.x) > edge && s.y < .47) {
-    float fold = .5 + .5 * sin(abs(s.x) * 70. + sin(s.y * 5.) * 2.5);
-    vec3 velvet = vec3(.34, .03, .06) * (.35 + .9 * fold) + vec3(.5, .1, .1) * pow(fold, 18.) * .4;
-    float shade = .5 + .5 * smoothstep(edge, edge + .2, abs(s.x));
-    col = velvet * (.4 + .8 * candle * exp(-length(s - vec2(-.75, -.5)) * .9)) * shade;
-  }
-  // curtain rod
-  if (s.y > .47 && s.y < .49) col = vec3(.55, .42, .2) * (.5 + .5 * smoothstep(.47, .485, s.y));
-  return col * (1. - .5 * pow(length(uv - .5) * 1.25, 2.5));
-}`,
-
-  sunsetocean: `
-vec3 effect(vec2 uv, vec2 p, float t) {
-  float aspect = uRes.x / uRes.y;
-  vec2 s = vec2((uv.x - .5) * aspect, uv.y);
-  float hor = .42;
-  vec2 sun = vec2(.0, hor + .03 + uP1 * .3);
-  vec3 col;
-  if (s.y >= hor) {
-    col = mix(uC2, uC1, pow(smoothstep(hor, 1., s.y), .55));
-    float d = length(s - sun);
-    col += uC3 * (exp(-d * 5.) * .45 + exp(-d * 18.) * .35);
-    col = mix(col, uC3 * 1.1 + .1, smoothstep(.075, .068, d));
-    // long thin clouds, lit from below near the sun
-    float c = fbm(vec2(s.x * 1.2 + t * .008, s.y * 16.));
-    c = smoothstep(.55, .85, c) * smoothstep(hor + .04, hor + .18, s.y) * (1. - smoothstep(.75, .95, s.y));
-    col = mix(col, mix(uC1 * .7, uC3 * 1.1, exp(-abs(s.x - sun.x) * 2.)), c * .7);
-    // birds
-    for (int i = 0; i < 3; i++) {
-      float fi = float(i);
-      vec2 bp = vec2(fract(t * .015 + fi * .37) * 2.6 - 1.3, .72 + .06 * fi + .02 * sin(t * .5 + fi)) * vec2(aspect * .5, 1.);
-      vec2 q = (s - bp) / (.018 - fi * .003);
-      float flap = sin(t * 5. + fi * 2.) * .35;
-      float wing = abs(q.x) * (.35 + flap) - q.x * q.x * .25;
-      if (abs(q.x) < 1. && abs(q.y - wing) < .09) col *= .15;
-    }
-  } else {
-    float depth = hor - s.y;
-    float z = .03 / (depth + .003);
-    float swell = .4 + uP2;
-    float w = noise(vec2(s.x * z * 2.5, z * .7 + t * .35)) * .6 + noise(vec2(s.x * z * 7. - t * .25, z * 2.2 + t * .8)) * .4;
-    // the sea mirrors the sky: warm near the horizon, deeper colour close to us
-    vec3 sea = mix(uC2 * .75, uC1 * .55 + vec3(0., .02, .05), smoothstep(0., .3, depth));
-    sea *= .6 + .7 * w * swell;
-    float width = .04 + depth * .9;
-    float glit = exp(-abs(s.x - sun.x) / width * 1.4) * pow(clamp(w + (noise(vec2(s.x * 50., s.y * 180. + t * 2.)) - .5) * .6, 0., 1.), 3.) * 2.2;
-    col = sea + uC3 * glit * (1.2 - uP1 * .5);
-    col += vec3(.9) * smoothstep(.82, .95, w) * smoothstep(.05, .3, depth) * .15 * swell; // foam on crests
-  }
-  return col;
-}`,
-
-  foggyforest: `
-float ffPine(vec2 s, float k, float base, float hmax, float seed) {
-  float id = floor(s.x * k), fx = fract(s.x * k) - .5;
-  fx += (hash11(id + seed * 3.) - .5) * .3;
-  float top = base + hmax * (.45 + .55 * hash11(id + seed));
-  float w = .5 * (top - s.y) / (top - base + .001) * (.7 + .3 * fract((top - s.y) / hmax * 7.));
-  float trunk = step(abs(fx), .04) * step(s.y, base + .02);
-  return max(step(base, s.y) * step(s.y, top) * step(abs(fx), w), trunk);
-}
-vec3 effect(vec2 uv, vec2 p, float t) {
-  float aspect = uRes.x / uRes.y;
-  vec2 s = vec2((uv.x - .5) * aspect, uv.y);
-  vec2 sun = vec2(-aspect * .32, .95);
-  vec3 sky = mix(uC2, uC1, smoothstep(.2, 1., s.y));
-  sky += uC3 * exp(-length(s - sun) * 3.) * .6;
-  vec3 col = sky;
-  vec3 fogC = mix(uC1, uC2, .5) * 1.02;
-  float fogAmt = .4 + .6 * uP1;
-  for (int i = 0; i < 5; i++) {
-    float fi = float(i);
-    float base = .42 - fi * .085;
-    float k = 9. - fi * 1.4;
-    float hm = .22 + fi * .07;
-    float tree = ffPine(s + vec2(fi * 3.7, 0.), k, base, hm, fi);
-    if (s.y < base) tree = 1.;
-    vec3 tc = mix(vec3(.05, .09, .07), vec3(.02, .035, .03), fi / 4.);
-    float haze = mix(.82, .12, fi / 4.) * fogAmt + (1. - fogAmt) * .1;
-    if (tree > 0.) col = mix(tc, fogC, haze);
-    // drifting fog band in front of each layer
-    float band = fbm(vec2(s.x * 1.3 + t * .02 * (fi + 1.) + fi * 5., s.y * 5. - fi));
-    float fz = smoothstep(.35, .85, band) * exp(-abs(s.y - base + .02) * 9.) * fogAmt;
-    col = mix(col, fogC, fz * .7);
-  }
-  // light shafts from the sun through the trees
-  vec2 d = s - sun;
-  float a = atan(d.y, d.x);
-  float rays = smoothstep(.45, .9, noise(vec2(a * 18., t * .05))) * smoothstep(1.6, .2, length(d));
-  col += uC3 * rays * uP2 * .35;
-  // motes of dust in the light
-  vec2 g = s * 30. + vec2(t * .2, -t * .1);
-  vec2 c = floor(g), f = fract(g) - .5;
-  col += uC3 * smoothstep(.06, .0, length(f - (hash22(c) - .5) * .7)) * step(.93, hash21(c)) * rays * 1.5;
-  return col;
-}`,
-
-  cloudsea: `
-// Peaks: sharpened ridged noise. Shading uses the broad slope (no high-frequency stripes) plus
-// diagonal 2D gullies and a ragged snow line, so faces read as rock and snow, not columns.
-float mtProfile(float x, float seed, float freq, int oct) {
-  float h = 0., a = 1., f = freq, n = 0.;
-  for (int i = 0; i < 6; i++) {
-    if (i >= oct) break;
-    h += a * pow(1. - abs(noise(vec2(x * f, seed + float(i) * 7.3)) * 2. - 1.), 2.);
-    n += a; a *= .45; f *= 2.2;
-  }
-  return h / n;
-}
-vec3 mtShade(vec2 s, float h, float slope, float sunSide, vec3 rockShadow, vec3 rockLit, vec3 snowShadow, vec3 snowLit) {
-  float depth = h - s.y;
-  float gully = fbm(vec2(s.x * 14. + depth * 9. * sign(slope), depth * 22.));
-  float lit = clamp(smoothstep(-.8, .8, slope * sunSide) + (gully - .5) * .9, 0., 1.);
-  float snow = smoothstep(.16, .06, depth + (gully - .5) * .12) + smoothstep(.62, .7, gully) * .5;
-  snow = clamp(snow, 0., 1.);
-  return mix(mix(rockShadow, rockLit, lit), mix(snowShadow, snowLit, lit), snow);
-}
-
-// a range in the back and one big summit on the left, both rising out of the clouds
-float csFar(float x) { return .3 + .3 * mtProfile(x + 5., 3., .8, 5); }
-float csBig(float x) {
-  float base = pow(max(0., 1. - abs(x + .4) / .95), 1.6);
-  return .22 + .55 * base + .1 * (mtProfile(x * .9 - .6, 9., 1.4, 5) - .5) * (.3 + base);
-}
-vec3 effect(vec2 uv, vec2 p, float t) {
-  float aspect = uRes.x / uRes.y;
-  vec2 s = vec2((uv.x - .5) * aspect, uv.y);
-  vec2 sun = vec2(aspect * .28, .5);
-  vec3 col = mix(uC2, uC1, pow(smoothstep(.35, 1., s.y), .7));
-  float d = length(s - sun);
-  col += uC3 * (exp(-d * 4.) * .5 + exp(-d * 16.) * .4) + uC3 * smoothstep(.05, .044, d);
-  bool belowClouds = s.y < .27;  // fully hidden by the cloud sea: skip the peaks
-  float h1 = belowClouds ? 0. : csFar(s.x);
-  if (!belowClouds && s.y < h1) {
-    float slope = (csFar(s.x + .02) - csFar(s.x - .02)) / .04;
-    col = mix(mtShade(s, h1, slope, -1., vec3(.18, .2, .34), vec3(.6, .42, .36), vec3(.48, .55, .78), uC3 * 1.05), uC2 * .9, .4);
-  }
-  float h2 = belowClouds ? 0. : csBig(s.x);
-  if (!belowClouds && s.y < h2) {
-    float slope = (csBig(s.x + .02) - csBig(s.x - .02)) / .04;
-    col = mtShade(s, h2, slope, -1., vec3(.12, .14, .26), vec3(.55, .36, .28), vec3(.42, .5, .74), mix(uC3, vec3(1.), .25));
-  }
-  // the sea of clouds, rolling slowly (nothing to do high in the sky)
-  if (belowClouds) col = vec3(.4, .45, .62);
-  float top = .36 + .035 * fbm(vec2(s.x * 2.5 + t * .02, t * .01));
-  float c = s.y > .48 ? 0. : fbm(vec2(s.x * 3. + t * .025, s.y * 9. - t * .01));
-  float edge = smoothstep(top + .03, top - .04, s.y + (c - .5) * .08 * (1. + uP1));
-  vec3 cloud = mix(vec3(.4, .45, .62), mix(uC3, vec3(1.), .4), smoothstep(.25, .75, c) * smoothstep(top - .25, top, s.y));
-  cloud += uC3 * exp(-abs(s.x - sun.x) * 1.5) * smoothstep(top - .1, top, s.y) * .25;
-  col = mix(col, cloud, edge);
-  // shafts of light from the sun
-  vec2 dd = s - sun;
-  float rays = smoothstep(.5, .95, noise(vec2(atan(dd.y, dd.x) * 14., t * .04))) * smoothstep(1.5, .1, length(dd));
-  col += uC3 * rays * uP2 * .3;
-  return col;
-}`,
+  // scenery: realistic landscapes, see scenes-glsl.js
+  ...SCENE_GLSL,
 
   testbars: `
 vec3 effect(vec2 uv, vec2 p, float t) {

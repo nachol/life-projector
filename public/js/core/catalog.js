@@ -80,7 +80,7 @@ export const EFFECTS = {
                  p1: P({ es: 'Esferas', en: 'Orbs' }, 0.5), p2: P({ es: 'Difusión', en: 'Spread' }, 0.4) },
   // Scenery: calm, epic landscapes drawn and animated live (no photos involved).
   mountainlake:{ name: { es: 'Lago y montañas', en: 'Mountain lake' }, category: 'scenery', palette: 'alpine',
-                 p1: P({ es: 'Nubes', en: 'Clouds' }, 0.4), p2: P({ es: 'Ondas del lago', en: 'Lake ripples' }, 0.3) },
+                 p1: P({ es: 'Altura del sol', en: 'Sun height' }, 0.4), p2: P({ es: 'Nubes', en: 'Clouds' }, 0.4) },
   campfire:    { name: { es: 'Fogata', en: 'Campfire' }, category: 'scenery', palette: 'fire',
                  p1: P({ es: 'Tamaño del fuego', en: 'Fire size' }, 0.5), p2: P({ es: 'Chispas', en: 'Sparks' }, 0.5) },
   palacewindow:{ name: { es: 'Ventana del palacio', en: 'Palace window' }, category: 'scenery', palette: 'ice',
@@ -90,7 +90,7 @@ export const EFFECTS = {
   foggyforest: { name: { es: 'Bosque con niebla', en: 'Misty forest' }, category: 'scenery', palette: 'mist',
                  p1: P({ es: 'Niebla', en: 'Fog' }, 0.6), p2: P({ es: 'Rayos de luz', en: 'Light shafts' }, 0.6) },
   cloudsea:    { name: { es: 'Mar de nubes', en: 'Sea of clouds' }, category: 'scenery', palette: 'dawn',
-                 p1: P({ es: 'Oleaje de nubes', en: 'Cloud roll' }, 0.4), p2: P({ es: 'Rayos de luz', en: 'Light shafts' }, 0.5) },
+                 p1: P({ es: 'Altura del sol', en: 'Sun height' }, 0.4), p2: P({ es: 'Rayos de luz', en: 'Light shafts' }, 0.5) },
   solid:       { name: { es: 'Color sólido', en: 'Solid color' }, category: 'utility', palette: 'sunset' },
   testgrid:    { name: { es: 'Patrón: grilla', en: 'Pattern: grid' }, category: 'utility', palette: 'mono',
                  p1: P({ es: 'Divisiones', en: 'Divisions' }, 0.3) },

@@ -4,7 +4,7 @@ import { Renderer } from '../engine/renderer.js';
 import { EFFECT_GLSL, usesFeedback } from '../engine/effects-glsl.js';
 import { EFFECTS, PARTICLES, defaultState, defaultEffectParams, defaultParticles } from '../core/catalog.js';
 
-const KEY = 'lp.thumbs.v5';
+const KEY = 'lp.thumbs.v6';
 let cache = {};
 try { cache = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { cache = {}; }
 const listeners = new Set();
