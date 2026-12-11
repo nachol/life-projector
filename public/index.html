@@ -82,6 +82,25 @@
       <button type="button" class="btn" id="btn-second" data-i18n="open_second"></button>
       <button type="button" class="btn" id="btn-cast" data-i18n="cast"></button>
     </div>
+    <div id="cast-help" class="cast-help" hidden>
+      <h3 data-i18n="cast_help_title"></h3>
+      <ol>
+        <li>
+          <b data-i18n="cast_tv_title"></b>
+          <p class="muted small" data-i18n="cast_tv_help"></p>
+          <code id="cast-url"></code>
+          <div class="row">
+            <button type="button" class="btn small primary" id="btn-share-cast" data-i18n="share_link"></button>
+            <button type="button" class="btn small" id="btn-copy-cast" data-i18n="copy_link"></button>
+          </div>
+        </li>
+        <li>
+          <b data-i18n="cast_airplay_title"></b>
+          <p class="muted small" data-i18n="cast_airplay_help"></p>
+          <button type="button" class="btn small" id="btn-airplay-here" data-i18n="cast_airplay_open"></button>
+        </li>
+      </ol>
+    </div>
     <p class="muted small" id="displays-help"></p>
     <div class="qr-share"><img id="share-qr" alt=""><code id="share-url"></code></div>
     <div id="pairing" hidden>
