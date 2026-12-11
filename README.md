@@ -87,6 +87,7 @@ npm start
 | **Navegador en el proyector / TV / PC** | Abre `/display`. Aparece sola en la lista de pantallas del celular. |
 | **App Android TV / Google TV** | Instala el APK ([Releases](../../releases) o artefacto de GitHub Actions). Encuentra el servidor por mDNS o escribe la IP. |
 | **Chromecast / Google TV con Cast** | Desde Chrome en la PC: botón **Transmitir (Cast)** en el diálogo de pantallas (Presentation API). |
+| **iPhone / iPad** | iOS no puede transmitir una pestaña (no hay Google Cast en Safari ni en Chrome para iOS). El botón **Transmitir (AirPlay / TV)** muestra las dos vías: compartir el enlace de la pantalla para abrirlo en el navegador del proyector o en un Google TV (recomendado, y el iPhone queda como control), o duplicar con **AirPlay** si el proyector lo soporta. |
 | **Proyector conectado por HDMI a tu PC** | Botón **Segunda pantalla**: abre la pantalla directo en el otro monitor (Window Management API en Chrome). |
 | **Celular o tablet como pantalla** | Abre `/display` en el dispositivo. |
 
@@ -171,7 +172,7 @@ docker compose up -d
 
 Publish it with valid HTTPS and Google sign-in through Cloudflare Tunnel + Access (screens pair with a view-only link): see [docs/cloudflare-tunnel.md](docs/cloudflare-tunnel.md). Behind Access every user gets their own space and can invite others: see [docs/spaces.md](docs/spaces.md).
 
-Ways to cast: any browser on `/display`; the Android TV APK; **Cast** button in Chrome (Presentation API → Chromecast / Google TV); **Second screen** button for an HDMI-connected projector (Window Management API).
+Ways to cast: any browser on `/display`; the Android TV APK; **Cast** button in Chrome (Presentation API → Chromecast / Google TV); on **iPhone / iPad** (no tab casting on iOS) the **Cast (AirPlay / TV)** button offers sharing the display link to open on the projector, or AirPlay screen mirroring; **Second screen** button for an HDMI-connected projector (Window Management API).
 
 Configuration variables, security notes and architecture are listed in the Spanish section above and in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 

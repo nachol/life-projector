@@ -457,20 +457,51 @@ $('btn-second').addEventListener('click', async () => {
   window.open(url, '_blank', 'popup,width=1280,height=720');
 });
 
-$('btn-cast').addEventListener('click', async () => {
-  // Presentation API: Chrome shows the Cast dialog (Chromecast / Google TV) and wired displays.
-  if (!('PresentationRequest' in window)) {
-    toast(lang === 'es' ? 'Tu navegador no soporta Cast. Usa Chrome, o abre /display en la TV.' : 'Your browser does not support Cast. Use Chrome, or open /display on the TV.', 4500);
-    return;
+// iPhone / iPad (iPadOS reports itself as a Mac with touch): no browser there can cast a tab,
+// Apple's way is AirPlay. Those, and any other browser without the Presentation API, get a panel
+// with the two routes that work: open the display link on the projector, or mirror with AirPlay.
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const canCast = 'PresentationRequest' in window && !isIOS;
+if (isIOS) {
+  $('btn-cast').dataset.i18n = 'cast_ios';
+  $('btn-cast').textContent = t('cast_ios');
+  $('btn-second').hidden = true;   // needs the desktop Window Management API
+}
+
+async function showCastHelp() {
+  const box = $('cast-help');
+  if (accessOn() && !app.displayKey) await preparePairing();   // the link needs a display key
+  box.hidden = false;
+  $('cast-url').textContent = displayUrl(`tv-${Math.random().toString(36).slice(2, 7)}`, lang === 'es' ? 'Proyector' : 'Projector');
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+$('btn-share-cast').addEventListener('click', async () => {
+  const url = $('cast-url').textContent;
+  // The share sheet reaches AirDrop, Messages, Mail... the easiest way to get a link to a TV.
+  if (navigator.share) {
+    try { await navigator.share({ title: 'Life Projector', url }); return; } catch (e) { if (e.name === 'AbortError') return; }
   }
+  try { await navigator.clipboard.writeText(url); toast(t('copied')); } catch { toast(url, 6000); }
+});
+$('btn-copy-cast').addEventListener('click', async () => {
+  const url = $('cast-url').textContent;
+  try { await navigator.clipboard.writeText(url); toast(t('copied')); } catch { toast(url, 6000); }
+});
+$('btn-airplay-here').addEventListener('click', () => {
+  window.open(displayUrl(`airplay-${Math.random().toString(36).slice(2, 7)}`, 'AirPlay'), '_blank');
+});
+
+$('btn-cast').addEventListener('click', async () => {
+  if (!canCast) { showCastHelp(); return; }
+  // Presentation API: Chrome shows the Cast dialog (Chromecast / Google TV) and wired displays.
   try {
     const req = new PresentationRequest([displayUrl(`cast-${Math.random().toString(36).slice(2, 7)}`, 'Cast')]);
     await req.start();
   } catch (e) {
+    if (e.name === 'NotSupportedError') { toast(t('cast_unsupported'), 4000); showCastHelp(); return; }
     if (e.name !== 'AbortError' && e.name !== 'NotAllowedError') toast(`${t('error')}: ${e.message}`, 4000);
   }
 });
-if (!('PresentationRequest' in window)) $('btn-cast').title = 'Chrome only';
 
 // ---------------------------------------------------------------- effect editor
 app.editor = new EffectEditor(app);
